@@ -25,6 +25,10 @@ def _nodes(context) -> list:
     controllers_umi = PathJoinSubstitution(
         [FindPackageShare("pixi_kuka_ros2"), "config", "controllers_umi.yaml"]
     )
+    controllers_torque_only = PathJoinSubstitution(
+        [FindPackageShare("pixi_kuka_ros2"), "config", "controllers_torque_only.yaml"]
+    )
+    torque_only = LaunchConfiguration("sunrise_app").perform(context) == "FRITorqueOnly"
     hardware_overrides = PathJoinSubstitution(
         [FindPackageShare("pixi_kuka_ros2"), "config", "hardware_overrides.yaml"]
     )
@@ -90,12 +94,13 @@ def _nodes(context) -> list:
             {"use_sim_time": False},
             controllers,
             *([controllers_umi] if tool == "umi" else []),
+            *([controllers_torque_only] if torque_only else []),
             hardware_overrides,
         ],
         remappings=[("~/robot_description", "robot_description")],
     )
 
-    if LaunchConfiguration("sunrise_app").perform(context) == "FRITorqueOnly":
+    if torque_only:
         group = ["--activate-as-group"]
         rest = ["fri_position_passthrough_controller", "joint_impedance_controller"]
         inactive = ["cartesian_impedance_controller"]
