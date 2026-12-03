@@ -1,8 +1,20 @@
 # Sunrise controller setup for FRI
 
-Windows-side procedure for installing the FRI application
-[`sunrise/FRITorqueDriver.java`](../sunrise/FRITorqueDriver.java) on the cabinet. Complete this before
-any step in [`commissioning_protocol.md`](commissioning_protocol.md).
+Windows-side procedure for installing the FRI applications of [`sunrise/src/`](../sunrise/src) on the
+cabinet. Complete this before any step in [`commissioning_protocol.md`](commissioning_protocol.md).
+
+`sunrise/src/` holds the project's own Java files, at their paths in the Sunrise project, as the cabinet
+runs them since 2026-10-25 (project commit `3391621`):
+
+| File | What it is |
+| --- | --- |
+| [`lbr_fri_ros2/FRITorqueDriver.java`](../sunrise/src/lbr_fri_ros2/FRITorqueDriver.java) | The FRI app the cell runs: 1000 Nm/rad on A1 to A3, 500 on A4 to A7, damping 1.0, no dialogs |
+| [`lbr_fri_ros2/FRITorqueOnly.java`](../sunrise/src/lbr_fri_ros2/FRITorqueOnly.java) | The same with the joint spring at 0 ([below](#fritorqueonly-the-joint-spring-at-zero)); not on the cabinet yet |
+| [`lbr_fri_ros2/LBRServer.java`](../sunrise/src/lbr_fri_ros2/LBRServer.java) | lbr_fri_ros2_stack's server as changed on the cabinet: `TORQUE`, 200 Nm/rad, damping 0.3, client fixed, one dialog for the send period |
+| [`application/HandGuiding.java`](../sunrise/src/application/HandGuiding.java) | Free drive in T1: joint stiffness 0, damping 0.7 |
+| [`tools/FTSensor.java`](../sunrise/src/tools/FTSensor.java) | The name of the tool on the flange. Its load lives in the project's `src/RoboticsAPI.data.xml` |
+
+Every app attaches the `FTSensor` tool to the flange, so Sunrise compensates the declared load.
 
 ## Versions to match
 
@@ -219,8 +231,10 @@ the controller instead of creating a new one.
    `Package`, named exactly `lbr_fri_ros2`. The name must match `package lbr_fri_ros2;` in
    `FRITorqueDriver.java` or the project will not build.
 
-7. Copy [`sunrise/FRITorqueDriver.java`](../sunrise/FRITorqueDriver.java) of this repo into
-   `src\lbr_fri_ros2\` of the project. No edit to the file is required: its client is
+7. Copy [`sunrise/src/lbr_fri_ros2/`](../sunrise/src/lbr_fri_ros2) and
+   [`sunrise/src/tools/`](../sunrise/src/tools) of this repo into `src\` of the project. The apps need
+   the `FTSensor` tool template in `src\RoboticsAPI.data.xml`, which the project loaded from the
+   cabinet has. No edit to the files is required: their client is
    `172.31.1.148`, the address the ROS workstation holds on the robot subnet, on port `30200`. If
    your workstation uses a different address, `_clientName` is what must be edited.
 
@@ -281,10 +295,37 @@ The damping is not a parameter of the stack: it is set in the Java file only.
 
 Lowering the stiffness toward zero means the arm is held only by the ROS-side torque
 commands, which is a separate commissioning decision with its own safety review, not a
-tuning tweak.
+tuning tweak. `FRITorqueOnly` is that case.
 
 Checked on the arm, 2026-10-25, at REST: the external torque Sunrise estimates is 1000 Nm/rad on
 A1 to A3 and 500 on A4 to A7 times the distance of the joint from its commanded position.
+
+## The tool load
+
+Sunrise compensates gravity for the arm and for the load declared on the `FTSensor` tool; any other
+weight on the flange is held by the controllers. A load data determination on the smartPAD writes
+the load into the cabinet's `src/RoboticsAPI.data.xml`. **Load the project from the controller into
+Workbench before the next synchronisation**: a synchronisation from an older project writes the old
+load back. On 2026-10-25 a determination of 0.620 kg was overwritten this way by 0.477 kg of
+2026-09-23 within the hour, and the cabinet runs 0.477 kg since.
+
+## `FRITorqueOnly`: the joint spring at zero
+
+`FRITorqueOnly.java` is `FRITorqueDriver` with joint stiffness 0 on every joint. Sunrise then
+compensates gravity of the arm and of the declared tool load, and adds the client's torque; the
+position FRI carries adds no torque, and only keeps KUKA's friction compensation engaged, which
+switches off while the arm sits at its commanded position. Its damping, 0.7, scales with the
+stiffness and so adds none. `HandGuiding` runs the same joint impedance on this cabinet.
+
+- **At REST nothing holds the arm**: the trajectory controller's position carries no torque. The
+  arm floats, gravity compensated, and drifts by any error of the declared load. Determine the load
+  with the gripper as mounted first ([above](#the-tool-load)), and arm promptly after `hardware`
+  starts.
+- All stiffness and damping are crisp's. A failure of either ARMED controller ends at REST, where
+  the arm floats.
+- `sunrise_joint_stiffness` does not change the spring, which is zero whatever it is. Leave it at
+  its default; it then only bounds the position the passthrough writes.
+- Running it is the commissioning decision named [above](#sunrise-joint-stiffness), the operator's.
 
 ## Network caveat
 

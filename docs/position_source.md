@@ -32,8 +32,9 @@ parameter above the application's gives a weaker spring: the safe side.
 
 | Application on the cabinet | Its stiffness, Nm/rad | With the default parameters the spring pulls with at most |
 | --- | --- | --- |
-| [`FRITorqueDriver`](../sunrise/FRITorqueDriver.java), the one the cell runs | 1000 on A1 to A3, 500 on A4 to A7 | `max_spring_torque_nm`: 5, 5, 5, 4, 2.5, 2.5, 1.5 Nm |
-| `LBRServer` of lbr_fri_ros2_stack | 200 on every joint | a fifth of that on A1 to A3 and two fifths on A4 to A7: 1, 1, 1, 1.6, 1, 1, 0.6 Nm |
+| [`FRITorqueDriver`](../sunrise/src/lbr_fri_ros2/FRITorqueDriver.java), the one the cell runs | 1000 on A1 to A3, 500 on A4 to A7 | `max_spring_torque_nm`: 5, 5, 5, 4, 2.5, 2.5, 1.5 Nm |
+| [`LBRServer`](../sunrise/src/lbr_fri_ros2/LBRServer.java) | 200 on every joint | a fifth of that on A1 to A3 and two fifths on A4 to A7: 1, 1, 1, 1.6, 1, 1, 0.6 Nm |
+| [`FRITorqueOnly`](../sunrise/src/lbr_fri_ros2/FRITorqueOnly.java) | 0 on every joint | nothing, whatever the parameter |
 
 The default `sunrise_joint_stiffness` is that of `FRITorqueDriver`. With a parameter of 200 under its 1000
 the spring would pull with five times `max_spring_torque_nm`.

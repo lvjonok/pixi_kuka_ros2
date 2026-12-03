@@ -37,7 +37,7 @@ inactive with the same two commands left in place, and REST comes back by the st
   `172.31.1.148` on that interface. The stack runs on this PC: FRI is a 2 ms UDP loop and takes no extra
   network hop.
 - Sunrise.OS with FRI 1.17 on the cabinet, and the application
-  [`sunrise/FRITorqueDriver.java`](sunrise/FRITorqueDriver.java) on it
+  [`sunrise/src/lbr_fri_ros2/FRITorqueDriver.java`](sunrise/src/lbr_fri_ros2/FRITorqueDriver.java) on it
   ([`docs/sunrise_setup.md`](docs/sunrise_setup.md)). The client SDK built here is FRI 1.17, and
   `config/lbr_system_config.yaml` names that version. The driver refuses to start on another major
   version. It does not compare the minor version: a wrong one fails at the FRI handshake without a clear
@@ -91,12 +91,17 @@ Two scripts move the real arm. They have no task and run as `pixi run -e jazzy p
 
 ## The Sunrise application
 
-The cabinet runs [`sunrise/FRITorqueDriver.java`](sunrise/FRITorqueDriver.java): joint impedance with
+The cabinet runs [`sunrise/src/lbr_fri_ros2/FRITorqueDriver.java`](sunrise/src/lbr_fri_ros2/FRITorqueDriver.java): joint impedance with
 1000 Nm/rad on A1 to A3 and 500 on A4 to A7, damping 1.0, the `TORQUE` overlay, client `172.31.1.148`,
 send period 2 ms. It asks nothing on the smartPAD. Once started there it waits for the client, and when an
 FRI session ends it opens the next one: a restart of `hardware` brings the FRI session back with nobody at
 the smartPAD. It has no end of its own and runs until it is stopped on the smartPAD.
 [`docs/sunrise_setup.md`](docs/sunrise_setup.md#starting-it)
+
+`sunrise/src/` holds the project's Java files as the cabinet runs them, and
+[`FRITorqueOnly`](sunrise/src/lbr_fri_ros2/FRITorqueOnly.java), the same app with the joint spring at
+zero, where crisp alone holds the arm and nothing does at REST.
+[`docs/sunrise_setup.md`](docs/sunrise_setup.md#fritorqueonly-the-joint-spring-at-zero)
 
 FRI does not report the stiffness of Sunrise's joint spring. The passthrough takes it from its parameter
 `sunrise_joint_stiffness`, which is written for this application, and keeps its position within
@@ -277,6 +282,6 @@ Not checked:
 - The passthrough holding the last finite position of a joint whose state is not finite, and either
   controller going on after a command write that failed: the mock produces neither.
 - How a teleoperated target behaves with the IK of the target as the position command.
-- `sunrise/FRITorqueDriver.java` is not compiled here: there is no Sunrise SDK on Linux.
+- `sunrise/src/lbr_fri_ros2/FRITorqueDriver.java` is not compiled here: there is no Sunrise SDK on Linux.
 - `hardware-umi`, and the hardware-only parts of the launch: the FRI broadcasters, the wrench estimate and
   the torque relay.

@@ -5,7 +5,7 @@ fri_client_sdk:
   minor_version: 17
 
 # CRISP writes joint torque overlays: the Sunrise application must run the TORQUE client command
-# mode under a joint impedance control mode, as sunrise/FRITorqueDriver.java does.
+# mode under a joint impedance control mode, as sunrise/src/lbr_fri_ros2/FRITorqueDriver.java does.
 client_command_mode: torque
 port_id: 30200
 remote_host: INADDR_ANY
