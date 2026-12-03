@@ -96,9 +96,11 @@ def _nodes(context) -> list:
     )
 
     if LaunchConfiguration("sunrise_app").perform(context) == "FRITorqueOnly":
-        rest = ["--activate-as-group", "fri_position_passthrough_controller", "joint_impedance_controller"]
+        group = ["--activate-as-group"]
+        rest = ["fri_position_passthrough_controller", "joint_impedance_controller"]
         inactive = ["cartesian_impedance_controller"]
     else:
+        group = []
         rest = ["joint_trajectory_controller", "zero_effort_controller"]
         # The passthrough claims the position command interfaces joint_trajectory_controller owns
         # at rest. It comes in together with a torque overlay, in one strict swap; see
@@ -128,6 +130,7 @@ def _nodes(context) -> list:
             "600",
             "--switch-timeout",
             "600",
+            *group,
             "joint_state_broadcaster",
             "estimated_wrench_interface",
             "lbr_state_broadcaster",
