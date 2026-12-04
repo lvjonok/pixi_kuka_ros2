@@ -17,13 +17,14 @@ The stack is in one of two states. The passthrough is active in both.
 
 | State | Active | What holds the arm |
 | --- | --- | --- |
-| REST | `fri_position_passthrough_controller`, `joint_impedance_controller` | crisp's joint impedance, 100/100/75/75/40/25/15 Nm/rad, on its joint target |
+| REST | `fri_position_passthrough_controller`, `joint_trajectory_controller` | a joint PD on the effort interfaces, 100/100/75/75/40/25/15 Nm/rad, on the trajectory controller's setpoint |
 | ARMED | `fri_position_passthrough_controller`, `cartesian_impedance_controller` | crisp's Cartesian impedance on `/lbr/target_pose`, with the same joint impedance in its nullspace |
 
-It comes up at REST. A switch is one strict switch that activates one torque controller and deactivates the
+It comes up at REST. At REST the trajectory controller holds the position it measured when it was
+activated, and the arm moves only on a `FollowJointTrajectory` goal. A switch is one strict switch that activates one torque controller and deactivates the
 other in the same call, so there is no moment with neither. When the update of
 `cartesian_impedance_controller` fails, the controller manager deactivates it and activates
-`joint_impedance_controller` in the same control cycle (`fallback_controllers` in
+`joint_trajectory_controller` in the same control cycle (`fallback_controllers` in
 `config/controllers.yaml`): ARMED ends at REST.
 
 > Every step that moves the arm belongs in T1 with the enabling switch held.
@@ -49,7 +50,7 @@ All run as `pixi run -e jazzy <task>`. Arbitrary commands work too, for example
 | `setup` | Import sources and build. Idempotent. | no |
 | `sources` / `build` | The two halves of `setup`. | no |
 | `test-controllers` | Rebuild this package with tests on and run its gtests (the passthrough's law). Run `build` first. | no |
-| `test-scripts` | pytest of `scripts/kuka_crisp.py`'s switch and ramp logic, no ROS graph. | no |
+| `test-scripts` | pytest of `scripts/kuka_crisp.py`'s switch and homing goal, no ROS graph. | no |
 | `mock` | Mock hardware bringup, no cabinet required. | no |
 | `mock-loopback` | As `mock`, DDS pinned to loopback for single-host use. | no |
 | `mock-umi` | Mock bringup with the UMI, on loopback. | no |
@@ -66,7 +67,7 @@ scripts/crisp_session.py`, on the shell's domain and network; its options:
 | --- | --- | --- |
 | (none) | Controllers, REST or ARMED, joints against the home, end-effector position. | no |
 | `--switch cartesian_impedance_controller` | REST to ARMED, one strict switch. | no, but crisp's Cartesian impedance takes the arm |
-| `--switch joint_impedance_controller` | ARMED to REST, one strict switch. | no, but crisp's joint impedance takes the arm |
+| `--switch joint_trajectory_controller` | ARMED to REST, one strict switch. | no, but the trajectory controller takes the arm where it stands |
 | `--home [--home-file F] [--speed DEG_S]` | **MOVES THE ARM** to the home joints at REST. | **yes** |
 
 ## Bringing up the real robot
@@ -105,7 +106,7 @@ pixi run -e jazzy python scripts/crisp_session.py   # second shell: verify befor
 ```
 
 Either may come first: the application waits for the client, and the stack waits up to 600 s for the
-application. The stack comes up at REST: the broadcasters, the passthrough and `joint_impedance_controller`
+application. The stack comes up at REST: the broadcasters, the passthrough and `joint_trajectory_controller`
 are activated together, `cartesian_impedance_controller` is loaded inactive. Stop if positions are not
 finite, the FRI session is not `COMMANDING_ACTIVE`, or the external torque check fails. The driver checks
 the estimated external torque once, when FRI starts commanding, against 2 Nm
@@ -119,19 +120,19 @@ pixi run -e jazzy python scripts/crisp_session.py --home
 pixi run -e jazzy python scripts/crisp_session.py --home --home-file F   # a home from capture_home.py
 ```
 
-From ARMED it goes to REST first. It ramps crisp's joint target, `/lbr/target_joint`, from the measured
-joints to the home at no more than 10 deg/s per joint, then waits until every joint is within 1 deg or 5 s
-pass, and prints the final error.
+From ARMED it goes to REST first. It sends `joint_trajectory_controller` one point at the home, timed so
+that no joint moves faster than 10 deg/s, waits for the result, and prints the final error per joint; an
+error above 1 deg is reported.
 → [`docs/controllers.md`](docs/controllers.md#homing)
 
 **8. Arm, and go back to REST.**
 
 ```bash
 pixi run -e jazzy python scripts/crisp_session.py --switch cartesian_impedance_controller
-pixi run -e jazzy python scripts/crisp_session.py --switch joint_impedance_controller
+pixi run -e jazzy python scripts/crisp_session.py --switch joint_trajectory_controller
 ```
 
-Each is one strict switch. Never deactivate a crisp torque controller without activating the other in the
+Each is one strict switch. Never deactivate a torque controller without activating the other in the
 same switch: with the joint stiffness at 0, nothing holds the arm without one.
 → [`docs/controllers.md`](docs/controllers.md)
 
@@ -140,12 +141,12 @@ again from step 6.
 
 ## How it fits together
 
-CRISP claims the `effort` command interfaces. FRI's torque mode needs positions *and* torque overlays
-every cycle:
+The torque controllers claim the `effort` command interfaces. FRI's torque mode needs positions *and*
+torque overlays every cycle:
 
 ```text
 crisp's /lbr/target_pose -> FRIPositionPassthrough (IK, held near q) -> joint position commands
-joint_impedance_controller      (REST)  -> effort interfaces -> torque overlays
+joint_trajectory_controller     (REST)  -> effort interfaces -> torque overlays
 cartesian_impedance_controller  (ARMED) -> effort interfaces -> torque overlays
 ```
 

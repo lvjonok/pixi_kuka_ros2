@@ -280,10 +280,10 @@ one:
 `setDampingForAllJoints(0.0)`. Sunrise then compensates gravity of the arm and of the declared tool
 load, and adds the client's torque. The position FRI carries adds no torque: it only steers KUKA's
 friction compensation, which acts in the direction of the commanded position and switches off
-while the arm sits at it. All stiffness and damping are crisp's
+while the arm sits at it. All stiffness and damping are the torque controllers'
 ([`controllers.md`](controllers.md)).
 
-- **Only crisp's controllers hold the arm**, at REST too: `joint_impedance_controller` there,
+- **Only the torque controllers hold the arm**, at REST too: `joint_trajectory_controller` there,
   `cartesian_impedance_controller` when ARMED. Without a torque controller the arm floats,
   gravity compensated, and drifts by any error of the declared load.
 - Running with the spring at zero is part of the safety picture

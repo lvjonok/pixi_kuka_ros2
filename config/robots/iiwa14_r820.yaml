@@ -12,7 +12,7 @@ robot_config:
   default_controller: cartesian_impedance_controller
   cartesian_impedance_controller_name: cartesian_impedance_controller
   # The controller crisp_py's joint parameter client talks to.
-  joint_trajectory_controller_name: joint_impedance_controller
+  joint_trajectory_controller_name: joint_trajectory_controller
 
   publish_frequency: 50.0
   time_to_home: 10.0

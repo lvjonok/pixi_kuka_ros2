@@ -1,6 +1,6 @@
-# FRI's torque command is a joint position plus a torque overlay. crisp's controllers claim the
+# FRI's torque command is a joint position plus a torque overlay. The torque controllers claim the
 # effort interfaces; fri_position_passthrough_controller writes the position and stays active.
-# REST: joint_impedance_controller. ARMED: cartesian_impedance_controller.
+# REST: joint_trajectory_controller. ARMED: cartesian_impedance_controller.
 /**/controller_manager:
   ros__parameters:
     update_rate: 500
@@ -31,13 +31,13 @@
       type: crisp_controllers/TwistBroadcaster
 
     # ros2_control reads fallback_controllers beside type: when the update of this controller
-    # fails, it is deactivated and joint_impedance_controller activated in the same cycle.
+    # fails, it is deactivated and joint_trajectory_controller activated in the same cycle.
     cartesian_impedance_controller:
       type: crisp_controllers/CartesianController
-      fallback_controllers: [joint_impedance_controller]
+      fallback_controllers: [joint_trajectory_controller]
 
-    joint_impedance_controller:
-      type: crisp_controllers/CartesianController
+    joint_trajectory_controller:
+      type: joint_trajectory_controller/JointTrajectoryController
 
 /**/estimated_wrench_interface:
   ros__parameters:
@@ -154,8 +154,8 @@
         ry: 0.05
         rz: 0.05
 
-    # The posture hold of joint_impedance_controller: stiffness x weights = 100, 100, 75, 75, 40,
-    # 25, 15 Nm/rad, damping x weights = 40, 40, 30, 30, 16, 10, 6 Nm s/rad.
+    # The posture hold: stiffness x weights = 100, 100, 75, 75, 40, 25, 15 Nm/rad, damping x
+    # weights = 40, 40, 30, 30, 16, 10, 6 Nm s/rad, as joint_trajectory_controller's gains.
     nullspace:
       stiffness: 5.0
       damping: 2.0
@@ -192,9 +192,9 @@
     # /lbr/controller_manager/introspection_data. crisp reads this parameter in on_configure only.
     enable_introspection: true
 
-# Joint-space impedance on crisp's joint target (/lbr/target_joint): zero task gains, and with
-# projector_type none the nullspace term is the whole law, tau = k w (q_ref - q) + d w (dq_ref - dq).
-/**/joint_impedance_controller:
+# A joint PD on the effort interfaces: tau = p (q_desired - q) + d (dq_desired - dq). On
+# activation it holds the measured position; a FollowJointTrajectory goal moves it.
+/**/joint_trajectory_controller:
   ros__parameters:
     joints:
       - lbr_A1
@@ -204,52 +204,25 @@
       - lbr_A5
       - lbr_A6
       - lbr_A7
-    end_effector_frame: lbr_link_ee
-    base_frame: lbr_link_0
-
-    filter:
-      q: 0.2
-      dq: 0.2
-      q_ref: 0.2
-      target_pose: 0.1
-      output_torque: 0.2
-
-    task:
-      k_pos_x: 0.0
-      k_pos_y: 0.0
-      k_pos_z: 0.0
-      k_rot_x: 0.0
-      k_rot_y: 0.0
-      k_rot_z: 0.0
-
-    # stiffness x weights = 100, 100, 75, 75, 40, 25, 15 Nm/rad; damping x weights = 40, 40, 30,
-    # 30, 16, 10, 6 Nm s/rad.
-    nullspace:
-      stiffness: 5.0
-      damping: 2.0
-      projector_type: none
-      max_tau: 20.0
-      weights:
-        lbr_A1.value: 20.0
-        lbr_A2.value: 20.0
-        lbr_A3.value: 15.0
-        lbr_A4.value: 15.0
-        lbr_A5.value: 8.0
-        lbr_A6.value: 5.0
-        lbr_A7.value: 3.0
-
-    joint_limit_repulsion:
-      enabled: true
-      safe_range: 0.15
-      max_torque: 3.0
-
-    # Per joint per control cycle: 2.0 at 500 Hz is 1000 Nm/s.
-    max_delta_tau: 2.0
-    limit_error: false
-    limit_torques: true
-    use_friction: false
-    use_coriolis_compensation: false
-    use_gravity_compensation: false
-    use_local_jacobian: true
-
-    enable_introspection: true
+    command_interfaces:
+      - effort
+    state_interfaces:
+      - position
+      - velocity
+    # u_clamp: the torque each joint may get, Nm.
+    gains:
+      lbr_A1: {p: 100.0, d: 40.0, i: 0.0, u_clamp_max: 20.0, u_clamp_min: -20.0}
+      lbr_A2: {p: 100.0, d: 40.0, i: 0.0, u_clamp_max: 20.0, u_clamp_min: -20.0}
+      lbr_A3: {p: 75.0, d: 30.0, i: 0.0, u_clamp_max: 20.0, u_clamp_min: -20.0}
+      lbr_A4: {p: 75.0, d: 30.0, i: 0.0, u_clamp_max: 20.0, u_clamp_min: -20.0}
+      lbr_A5: {p: 40.0, d: 16.0, i: 0.0, u_clamp_max: 20.0, u_clamp_min: -20.0}
+      lbr_A6: {p: 25.0, d: 10.0, i: 0.0, u_clamp_max: 20.0, u_clamp_min: -20.0}
+      lbr_A7: {p: 15.0, d: 6.0, i: 0.0, u_clamp_max: 20.0, u_clamp_min: -20.0}
+    # No position tolerance: a goal succeeds once every joint is slower than
+    # stopped_velocity_tolerance after its time, and the error left is reported, not enforced.
+    # Past goal_time without that, the goal aborts and the controller holds the measured position.
+    constraints:
+      stopped_velocity_tolerance: 0.02
+      goal_time: 5.0
+    allow_partial_joints_goal: false
+    open_loop_control: false

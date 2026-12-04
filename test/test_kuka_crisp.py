@@ -1,10 +1,11 @@
-"""kuka_crisp's switch between REST and ARMED and its homing ramp. No ROS graph."""
+"""kuka_crisp's switch between REST and ARMED and its homing goal. No ROS graph."""
 
 from __future__ import annotations
 
 import kuka_crisp as kc
 import numpy as np
 import pytest
+from rclpy.duration import Duration
 
 REST = {
     kc.PASSTHROUGH: "active",
@@ -38,7 +39,7 @@ def test_without_the_passthrough_nothing_is_switched():
 
 def test_only_the_two_torque_controllers_can_be_switched_to():
     with pytest.raises(ValueError):
-        kc.switch_request(REST, "joint_trajectory_controller")
+        kc.switch_request(REST, "pose_broadcaster")
 
 
 def test_the_cell_state_names_rest_and_armed():
@@ -46,31 +47,17 @@ def test_the_cell_state_names_rest_and_armed():
     assert kc.cell_state(ARMED) == "ARMED"
 
 
-def test_the_ramp_runs_straight_at_the_speed_and_ends_on_the_goal():
+def test_the_home_goal_is_one_point_timed_for_the_joint_with_the_farthest_to_go():
     start = np.deg2rad([0.0, 30.0, 0.0, -75.0, 0.0, 75.0, 0.0])
     goal = np.deg2rad([10.0, 20.0, -5.0, -90.0, 0.0, 60.0, 30.0])
-    speed = np.deg2rad(10.0)
-    duration = 3.0  # A7 has the farthest to go, 30 deg
-    times = np.arange(0.0, duration + 1.0, 0.02)
-    positions = np.array([kc.ramp(start, goal, speed, t)[0] for t in times])
+    trajectory = kc.home_goal(start, goal, np.deg2rad(10.0)).trajectory
 
-    steps = np.abs(np.diff(positions, axis=0)) / 0.02
-    assert steps.max() <= speed + 1e-9
-    assert np.allclose(kc.ramp(start, goal, speed, 0.0)[0], start)
-    assert np.allclose(kc.ramp(start, goal, speed, duration / 2)[0], (start + goal) / 2)
-    for t in (duration, duration + 0.5):
-        position, velocity = kc.ramp(start, goal, speed, t)
-        assert np.array_equal(position, goal)
-        assert not velocity.any()
-    _, velocity = kc.ramp(start, goal, speed, 1.0)
-    assert np.allclose(velocity, (goal - start) / duration)
-
-
-def test_a_home_where_the_arm_stands_is_reached_at_once():
-    q = np.deg2rad(kc.HOME_DEGREES)
-    position, velocity = kc.ramp(q, q, np.deg2rad(10.0), 0.0)
-    assert np.array_equal(position, q)
-    assert not velocity.any()
+    assert trajectory.joint_names == kc.JOINTS
+    (point,) = trajectory.points
+    assert np.allclose(point.positions, goal)
+    # A7 has the farthest to go, 30 deg. Positions only: the controller interpolates linearly.
+    assert Duration.from_msg(point.time_from_start).nanoseconds == pytest.approx(3e9)
+    assert not point.velocities and not point.accelerations
 
 
 def test_a_home_past_a_joint_limit_is_refused():

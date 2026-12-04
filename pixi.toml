@@ -45,7 +45,7 @@ setup = { depends-on = ["build"] }
 # pixi_kuka_ros2, with BUILD_TESTING=ON, against the dependencies `build` installed (run that
 # first); the next `build` puts BUILD_TESTING back to OFF. Fails when a test fails.
 test-controllers = "colcon build --base-paths . src --packages-select pixi_kuka_ros2 --symlink-install --cmake-args -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -Wno-dev && colcon test --base-paths . src --packages-select pixi_kuka_ros2 --event-handlers console_direct+ && colcon test-result --test-result-base build/pixi_kuka_ros2 --verbose"
-# kuka_crisp.py's switch and homing ramp (test/*.py). No build, no ROS graph.
+# kuka_crisp.py's switch and homing goal (test/*.py). No build, no ROS graph.
 test-scripts = "python -m pytest test"
 mock = "ros2 launch pixi_kuka_ros2 crisp_mock.launch.py"
 mock-loopback = "env CYCLONEDDS_URI=file://$PWD/config/cyclonedds_loopback.xml ros2 launch pixi_kuka_ros2 crisp_mock.launch.py"

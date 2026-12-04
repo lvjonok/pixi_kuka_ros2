@@ -95,7 +95,7 @@ def _nodes(context) -> list:
             "--activate-as-group",
             "joint_state_broadcaster",
             "fri_position_passthrough_controller",
-            "joint_impedance_controller",
+            "joint_trajectory_controller",
             "pose_broadcaster",
             "twist_broadcaster",
         ],

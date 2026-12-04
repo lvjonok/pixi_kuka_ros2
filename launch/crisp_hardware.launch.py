@@ -113,7 +113,7 @@ def _nodes(context) -> list:
             "lbr_state_broadcaster",
             "force_torque_broadcaster",
             "fri_position_passthrough_controller",
-            "joint_impedance_controller",
+            "joint_trajectory_controller",
             "pose_broadcaster",
             "twist_broadcaster",
         ],

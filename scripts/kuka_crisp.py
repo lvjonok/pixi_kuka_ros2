@@ -1,8 +1,8 @@
 """This cell from Python: its controllers, the switch between REST and ARMED, and homing.
 
-REST is fri_position_passthrough_controller with joint_impedance_controller, ARMED the passthrough
+REST is fri_position_passthrough_controller with joint_trajectory_controller, ARMED the passthrough
 with cartesian_impedance_controller. The passthrough is always active: FRI takes a position every
-cycle. Sunrise's joint stiffness is zero, so one of the two crisp controllers holds the arm at
+cycle. Sunrise's joint stiffness is zero, so one of the two torque controllers holds the arm at
 every moment, and a switch activates one and deactivates the other in one STRICT request.
 """
 
@@ -12,16 +12,20 @@ import time
 
 import numpy as np
 import rclpy
+from control_msgs.action import FollowJointTrajectory
 from controller_manager_msgs.srv import ListControllers, SwitchController
+from rclpy.action import ActionClient
+from rclpy.duration import Duration
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import JointState
+from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
 NS = "/lbr"
 JOINTS = [f"lbr_A{i}" for i in range(1, 8)]
 
 PASSTHROUGH = "fri_position_passthrough_controller"
-REST = "joint_impedance_controller"
+REST = "joint_trajectory_controller"
 ARMED = "cartesian_impedance_controller"
 
 # Every joint at least 45 deg from its limit; the all-zeros pose is singular.
@@ -32,8 +36,8 @@ JOINT_LIMITS_DEG = [170.0, 120.0, 170.0, 120.0, 170.0, 120.0, 175.0]
 # description's limit.
 HOME_SPEED_DEG_S = 10.0
 HOME_TOLERANCE_DEG = 1.0
-HOME_SETTLE_S = 5.0
-TARGET_RATE_HZ = 50.0
+# Past the move's time: joint_trajectory_controller's goal_time is 5 s.
+HOME_RESULT_MARGIN_S = 10.0
 
 
 def call(node: Node, service_type, name: str, request, timeout_s: float = 10.0):
@@ -96,7 +100,7 @@ def safe_switch(node: Node, controller: str) -> None:
         deactivate_controllers=deactivate,
         strictness=SwitchController.Request.STRICT,
         activate_asap=True,
-        timeout=rclpy.duration.Duration(seconds=10).to_msg(),
+        timeout=Duration(seconds=10).to_msg(),
     )
     if not call(node, SwitchController, f"{NS}/controller_manager/switch_controller", request).ok:
         raise RuntimeError(f"STRICT switch failed: activate {activate}, deactivate {deactivate}")
@@ -108,29 +112,26 @@ def check_within_limits(degrees: list[float]) -> None:
             raise ValueError(f"{joint} target {value:.1f} deg exceeds the +/-{limit:.0f} deg limit")
 
 
-def ramp(
-    start: np.ndarray, goal: np.ndarray, speed: float, t: float
-) -> tuple[np.ndarray, np.ndarray]:
-    """(position, velocity) at ``t`` seconds of a straight line from ``start`` to ``goal`` on
-    which the joint with the farthest to go moves at ``speed``; ``goal`` and zero once there."""
+def home_goal(start: np.ndarray, goal: np.ndarray, speed: float) -> FollowJointTrajectory.Goal:
+    """One point at ``goal``, timed so that the joint with the farthest to go moves at ``speed``.
+    It carries positions only, so the controller interpolates linearly from the measured joints."""
     duration = float(np.max(np.abs(goal - start))) / speed
-    if t >= duration:
-        return goal, np.zeros_like(goal)
-    velocity = (goal - start) / duration
-    return start + velocity * t, velocity
+    point = JointTrajectoryPoint(
+        positions=goal.tolist(), time_from_start=Duration(seconds=duration).to_msg()
+    )
+    trajectory = JointTrajectory(joint_names=JOINTS, points=[point])
+    return FollowJointTrajectory.Goal(trajectory=trajectory)
 
 
 def home(node: Node, degrees: list[float], speed_deg_s: float = HOME_SPEED_DEG_S) -> np.ndarray:
-    """MOVES THE ARM: ramp crisp's joint target from the measured joints to ``degrees`` at REST, then
-    hold it until every joint is within HOME_TOLERANCE_DEG or HOME_SETTLE_S pass. The arm stays at
-    REST on that target. Returns the last error per joint, degrees."""
+    """MOVES THE ARM: send joint_trajectory_controller one point at ``degrees`` at REST and wait for
+    its result. The arm stays at REST, held on the home or, after an aborted goal, where it stood.
+    Returns the error per joint when the controller answers or the wait ends, degrees."""
     check_within_limits(degrees)
     state = cell_state(controller_states(node))
     if state != "REST":
         raise RuntimeError(f"refusing to move: the cell is {state}, and homing runs at REST")
 
-    topic = f"{NS}/target_joint"
-    publisher = node.create_publisher(JointState, topic, 10)
     latest: dict[str, float] = {}
     subscription = node.create_subscription(
         JointState,
@@ -138,12 +139,9 @@ def home(node: Node, degrees: list[float], speed_deg_s: float = HOME_SPEED_DEG_S
         lambda message: latest.update(zip(message.name, message.position)),
         qos_profile_sensor_data,
     )
+    action = f"{NS}/{REST}/follow_joint_trajectory"
+    client = ActionClient(node, FollowJointTrajectory, action)
     try:
-        if node.count_publishers(topic) > 1:
-            raise RuntimeError(
-                f"refusing to move: another node publishes {topic}, and crisp ignores a target "
-                "topic with more than one publisher"
-            )
         deadline = time.monotonic() + 10.0
         while not set(JOINTS) <= latest.keys():
             if time.monotonic() > deadline:
@@ -155,28 +153,27 @@ def home(node: Node, degrees: list[float], speed_deg_s: float = HOME_SPEED_DEG_S
 
         start = measured()
         goal = np.deg2rad(degrees)
-        speed = np.deg2rad(speed_deg_s)
-        duration = float(np.max(np.abs(goal - start))) / speed
+        request = home_goal(start, goal, np.deg2rad(speed_deg_s))
+        duration = Duration.from_msg(request.trajectory.points[0].time_from_start).nanoseconds / 1e9
         print(
             f"largest joint delta {np.rad2deg(np.max(np.abs(goal - start))):.1f} deg, "
-            f"ramp over {duration:.1f} s at {speed_deg_s:g} deg/s"
+            f"move over {duration:.1f} s at {speed_deg_s:g} deg/s"
         )
-        began = time.monotonic()
-        tick = 0
-        while True:
-            t = time.monotonic() - began
-            position, velocity = ramp(start, goal, speed, t)
-            message = JointState(name=JOINTS, position=position.tolist(), velocity=velocity.tolist())
-            message.header.stamp = node.get_clock().now().to_msg()
-            publisher.publish(message)
-            error = np.rad2deg(measured() - goal)
-            if t >= duration and (
-                np.max(np.abs(error)) <= HOME_TOLERANCE_DEG or t >= duration + HOME_SETTLE_S
-            ):
-                return error
-            tick += 1
-            while (left := began + tick / TARGET_RATE_HZ - time.monotonic()) > 0:
-                rclpy.spin_once(node, timeout_sec=left)
+        if not client.wait_for_server(timeout_sec=10.0):
+            raise RuntimeError(f"{action} is not available: is {REST} loaded?")
+        sent = client.send_goal_async(request)
+        rclpy.spin_until_future_complete(node, sent, timeout_sec=10.0)
+        if not sent.done() or not sent.result().accepted:
+            raise RuntimeError(f"{REST} did not accept the goal")
+        answer = sent.result().get_result_async()
+        timeout = duration + HOME_RESULT_MARGIN_S
+        rclpy.spin_until_future_complete(node, answer, timeout_sec=timeout)
+        if answer.done():
+            result = answer.result().result
+            print(f"{REST}: {result.error_string or f'error code {result.error_code}'}")
+        else:
+            print(f"no result from {REST} within {timeout:.1f} s")
+        return np.rad2deg(measured() - goal)
     finally:
+        client.destroy()
         node.destroy_subscription(subscription)
-        node.destroy_publisher(publisher)

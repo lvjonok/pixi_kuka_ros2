@@ -293,12 +293,12 @@ What holds for this stack in every operating mode.
   in the risk assessment. The same holds for the controller manager's return to REST when the
   update of `cartesian_impedance_controller` fails ([`controllers.md`](controllers.md#rest-and-armed)).
 - **Sunrise's joint stiffness and damping are 0.** `FRITorqueOnly` leaves the arm held only by
-  crisp's torque commands, at REST too ([`sunrise_setup.md`](sunrise_setup.md#joint-stiffness-and-damping-zero)).
+  the torque controllers' commands, at REST too ([`sunrise_setup.md`](sunrise_setup.md#joint-stiffness-and-damping-zero)).
   Sunrise compensates gravity of the arm and of the declared load; a wrong declared load is a
-  force on the arm that only crisp's impedance resists. The stack never leaves the arm without a
-  torque controller: it comes up with `joint_impedance_controller`, a switch activates one crisp
+  force on the arm that only the torque controllers resist. The stack never leaves the arm without a
+  torque controller: it comes up with `joint_trajectory_controller`, a switch activates one torque
   controller and deactivates the other in the same strict switch, and a failed update of
-  `cartesian_impedance_controller` ends at `joint_impedance_controller`. A change of the Sunrise
+  `cartesian_impedance_controller` ends at `joint_trajectory_controller`. A change of the Sunrise
   stiffness or damping changes the safety picture and requires the risk assessment to be
   revisited. Do not treat it as a tuning tweak.
 - **The position command carries no torque.** With the stiffness at 0 the position the passthrough
@@ -335,7 +335,7 @@ gone through before every launch.
   workstation's on the robot subnet.
 
 The stack must come up at REST: `fri_position_passthrough_controller` and
-`joint_impedance_controller` active together, `cartesian_impedance_controller` inactive.
+`joint_trajectory_controller` active together, `cartesian_impedance_controller` inactive.
 
 ## Moving to the home configuration
 
@@ -346,16 +346,16 @@ is 0 at the all-zero pose, which is singular. The number is `HOME_DEGREES` in
 
 ### How the move works
 
-The arm is moved at REST by `joint_impedance_controller`, crisp's joint impedance: `--home`
-ramps its joint target on `/lbr/target_joint` from the measured joints to the home, at no more
-than 10 deg/s per joint, and then holds the home target. Sunrise compensates gravity; the
-passthrough writes the measured position, since nothing publishes `/lbr/target_pose`. From
-ARMED, `crisp_session.py --home` first goes to REST with one strict switch. The detail is in
+The arm is moved at REST by `joint_trajectory_controller`, a joint PD on the effort interfaces:
+`--home` sends it one `FollowJointTrajectory` point at the home, timed so that no joint moves
+faster than 10 deg/s, and it then holds the home. Sunrise compensates gravity; the passthrough
+writes the measured position, since nothing publishes `/lbr/target_pose`. From ARMED,
+`crisp_session.py --home` first goes to REST with one strict switch. The detail is in
 [`controllers.md`](controllers.md#homing).
 
-crisp_py's `Robot.home()` is not used on this cell: it moves through a
-`joint_trajectory_controller`, which this stack does not have, and its switcher sends
-`BEST_EFFORT`, which reports success after a partial switch.
+crisp_py's `Robot.home()` is not used on this cell: its switcher deactivates every controller
+that is not a broadcaster, the passthrough among them, and sends `BEST_EFFORT`, which reports
+success after a partial switch.
 
 ### Running it
 
@@ -365,9 +365,9 @@ In T1, enabling switch held, workspace clear, for the whole move:
 pixi run -e jazzy python scripts/crisp_session.py --home
 ```
 
-It refuses when `fri_position_passthrough_controller` is not active, and when another node
-publishes on `/lbr/target_joint`. After the ramp it waits until every joint is within 1 deg of
-the home or 5 s pass, and prints the final error per joint. Raise `--speed` only with care: the
+It refuses when `fri_position_passthrough_controller` is not active. It waits for the
+controller's result and prints the final error per joint; a joint more than 1 deg from the home
+is reported, and the command exits with 1. Raise `--speed` only with care: the
 FRI command guard trips on **measured** velocity exceeding the limit of the robot description
 and answers by stopping the session.
 
