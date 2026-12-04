@@ -47,7 +47,7 @@ The launch activates the active ones as a group (`--activate-as-group`), so the 
   `FollowJointTrajectory` goal on `/lbr/joint_trajectory_controller/follow_joint_trajectory` moves it.
   Nothing on this cell publishes its other input, `/lbr/joint_trajectory_controller/joint_trajectory`, so
   at REST the arm stays where it is.
-- `cartesian_impedance_controller` tracks `/lbr/target_pose` at 1300 N/m and 60 Nm/rad, and holds the
+- `cartesian_impedance_controller` tracks `/lbr/target_pose` at 1300 N/m and 100 Nm/rad, and holds the
   posture with the same joint impedance in its nullspace (`nullspace.stiffness` 5.0 and `damping` 2.0
   times the per-joint weights, `max_tau` 40 Nm). At activation its target is the measured pose.
 - Neither compensates gravity: Sunrise compensates gravity of the arm and of the declared tool load.

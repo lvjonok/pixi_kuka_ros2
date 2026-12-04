@@ -136,23 +136,23 @@
       k_pos_x: 1300.0
       k_pos_y: 1300.0
       k_pos_z: 1300.0
-      k_rot_x: 60.0
-      k_rot_y: 60.0
-      k_rot_z: 60.0
+      k_rot_x: 100.0
+      k_rot_y: 100.0
+      k_rot_z: 100.0
       d_pos_x: 84.0
       d_pos_y: 84.0
       d_pos_z: 84.0
-      d_rot_x: 15.5
-      d_rot_y: 15.5
-      d_rot_z: 15.5
-      # With limit_error true the task force is at most error_clip x k per axis: 26 N, 3 Nm.
+      d_rot_x: 20.0
+      d_rot_y: 20.0
+      d_rot_z: 20.0
+      # With limit_error true the task force is at most error_clip x k per axis: 39 N, 10 Nm.
       error_clip:
-        x: 0.02
-        y: 0.02
-        z: 0.02
-        rx: 0.05
-        ry: 0.05
-        rz: 0.05
+        x: 0.03
+        y: 0.03
+        z: 0.03
+        rx: 0.1
+        ry: 0.1
+        rz: 0.1
 
     # The posture hold: stiffness x weights = 100, 100, 75, 75, 40, 25, 15 Nm/rad, damping x
     # weights = 40, 40, 30, 30, 16, 10, 6 Nm s/rad, as joint_trajectory_controller's gains.
@@ -177,7 +177,7 @@
     # crisp clamps task.k_pos_* and task.k_rot_* to these.
     variable_max_stiffness:
       translational: 1300.0
-      rotational: 60.0
+      rotational: 100.0
 
     max_delta_tau: 2.0
     limit_error: true
