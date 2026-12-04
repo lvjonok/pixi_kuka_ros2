@@ -314,8 +314,8 @@ load back. On 2026-10-25 a determination of 0.620 kg was overwritten this way by
 `FRITorqueOnly.java` is `FRITorqueDriver` with joint stiffness 0 on every joint. Sunrise then
 compensates gravity of the arm and of the declared tool load, and adds the client's torque; the
 position FRI carries adds no torque, and only keeps KUKA's friction compensation engaged, which
-switches off while the arm sits at its commanded position. Its damping, 0.7, scales with the
-stiffness and so adds none. `HandGuiding` runs the same joint impedance on this cabinet.
+switches off while the arm sits at its commanded position. Its damping is 0 on every joint too.
+`HandGuiding` runs the same zero stiffness on this cabinet.
 
 - **At REST nothing holds the arm**: the trajectory controller's position carries no torque. The
   arm floats, gravity compensated, and drifts by any error of the declared load. Determine the load

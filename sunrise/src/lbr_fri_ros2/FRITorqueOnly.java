@@ -2,7 +2,7 @@
 // send period 2 ms, joint impedance 0 Nm/rad on every joint, the FTSensor tool on the flange. Sunrise
 // compensates gravity of the arm and of the declared tool load and adds the client's torque; nothing
 // else holds the arm, at REST too. The position the client sends carries no torque and only keeps
-// KUKA's friction compensation engaged. Damping scales with the stiffness, so 0.7 here adds none.
+// KUKA's friction compensation engaged. Joint stiffness 0 and damping 0 on every joint.
 package lbr_fri_ros2;
 
 import java.util.concurrent.TimeUnit;
@@ -63,7 +63,7 @@ public class FRITorqueOnly extends RoboticsAPIApplication {
 
         JointImpedanceControlMode ctrMode =
             new JointImpedanceControlMode(0, 0, 0, 0, 0, 0, 0);
-        ctrMode.setDampingForAllJoints(0.7);
+        ctrMode.setDampingForAllJoints(0.0);
         PositionHold posHold = new PositionHold(ctrMode, -1, TimeUnit.SECONDS);
 
         try {
