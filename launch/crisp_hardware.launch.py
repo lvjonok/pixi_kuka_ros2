@@ -25,17 +25,11 @@ def _nodes(context) -> list:
     controllers_umi = PathJoinSubstitution(
         [FindPackageShare("pixi_kuka_ros2"), "config", "controllers_umi.yaml"]
     )
-    controllers_torque_only = PathJoinSubstitution(
-        [FindPackageShare("pixi_kuka_ros2"), "config", "controllers_torque_only.yaml"]
-    )
-    torque_only = LaunchConfiguration("sunrise_app").perform(context) == "FRITorqueOnly"
     hardware_overrides = PathJoinSubstitution(
         [FindPackageShare("pixi_kuka_ros2"), "config", "hardware_overrides.yaml"]
     )
-    # tool:=none is upstream's bare iiwa14, the description every excitation and teleop session
-    # so far ran on. tool:=umi is the same arm and the same ros2_control block (byte-identical,
-    # checked 21 Sep 2026) plus the UMI, and it moves the Cartesian endpoint to the camera --
-    # see config/controllers_umi.yaml for who must NOT run against that.
+    # tool:=none is upstream's bare iiwa14. tool:=umi is the same arm and ros2_control block plus
+    # the UMI, with the Cartesian endpoint at the camera (config/controllers_umi.yaml).
     tool = LaunchConfiguration("tool").perform(context)
     if tool == "umi":
         robot_xacro = PathJoinSubstitution(
@@ -94,27 +88,10 @@ def _nodes(context) -> list:
             {"use_sim_time": False},
             controllers,
             *([controllers_umi] if tool == "umi" else []),
-            *([controllers_torque_only] if torque_only else []),
             hardware_overrides,
         ],
         remappings=[("~/robot_description", "robot_description")],
     )
-
-    if torque_only:
-        group = ["--activate-as-group"]
-        rest = ["fri_position_passthrough_controller", "joint_impedance_controller"]
-        inactive = ["cartesian_impedance_controller"]
-    else:
-        group = []
-        rest = ["joint_trajectory_controller", "zero_effort_controller"]
-        # The passthrough claims the position command interfaces joint_trajectory_controller owns
-        # at rest. It comes in together with a torque overlay, in one strict swap; see
-        # scripts/kuka_crisp.py::safe_switch.
-        inactive = [
-            "cartesian_impedance_controller",
-            "joint_impedance_controller",
-            "fri_position_passthrough_controller",
-        ]
 
     active_controllers = Node(
         package="controller_manager",
@@ -124,33 +101,19 @@ def _nodes(context) -> list:
         arguments=[
             "--controller-manager",
             "controller_manager",
-            # The hardware interface blocks in an unbounded wait for the FRI
-            # heartbeat, so the controller manager cannot complete a switch until
-            # LBRServer has been started on the smartPAD. The spawner defaults
-            # give up after five 20 s attempts, which is far less time than it
-            # takes to walk to the pendant and answer four dialogs; when they run
-            # out the spawner exits and no controller is ever loaded, including
-            # fri_position_passthrough_controller. Wait instead of racing.
+            # The hardware interface blocks until the FRI app runs on the smartPAD, and the
+            # spawner's defaults give up after five 20 s attempts.
             "--controller-manager-timeout",
             "600",
             "--switch-timeout",
             "600",
-            *group,
+            "--activate-as-group",
             "joint_state_broadcaster",
             "estimated_wrench_interface",
             "lbr_state_broadcaster",
             "force_torque_broadcaster",
-            # REST, not passthrough + zero effort. The trajectory controller activates holding
-            # the MEASURED position (the LBR interface NaNs its commands on activation, so it
-            # reads the state), and that fixed setpoint is what Sunrise's 200 Nm/rad joint
-            # impedance holds the arm at. The passthrough mirrors the measured position instead,
-            # so with it the arm is held by nothing: on 21 Sep 2026, with the UMI on and not
-            # declared to Sunrise, the arm fell as soon as the stack came up.
-            # scripts/kuka_crisp.py::safe_switch arms an overlay from here in one strict switch.
-            # Under FRITorqueOnly Sunrise has no spring: REST is the passthrough in `measured`
-            # with joint_impedance_controller, activated together, and the trajectory and
-            # zero-effort controllers are not loaded.
-            *rest,
+            "fri_position_passthrough_controller",
+            "joint_impedance_controller",
             "pose_broadcaster",
             "twist_broadcaster",
         ],
@@ -169,7 +132,7 @@ def _nodes(context) -> list:
             "--switch-timeout",
             "600",
             "--inactive",
-            *inactive,
+            "cartesian_impedance_controller",
         ],
     )
 
@@ -201,12 +164,6 @@ def generate_launch_description() -> LaunchDescription:
                 choices=["none", "umi"],
                 description="none: bare flange, endpoint lbr_link_ee. umi: UMI fitted, "
                 "endpoint lbr_umi_camera.",
-            ),
-            DeclareLaunchArgument(
-                "sunrise_app",
-                default_value="FRITorqueDriver",
-                choices=["FRITorqueDriver", "FRITorqueOnly"],
-                description="The FRI application running on the smartPAD.",
             ),
             OpaqueFunction(function=_nodes),
         ]

@@ -1,7 +1,7 @@
 # KUKA iiwa 14 R820 commissioning protocol
 
-This protocol records the verified startup procedure for the lab robot. Complete every
-safety gate before starting FRI or activating a CRISP torque controller.
+The startup procedure for the cell's robot. Complete every safety check here before starting
+FRI or activating a crisp torque controller.
 
 ## Before you start: record your cell
 
@@ -47,9 +47,7 @@ starting before treating it as a fault, then follow
 
 ## Position-reference warning after startup
 
-Verified on 2026-08-20.
-
-Observed smartPAD warning:
+After startup the smartPAD can show:
 
 ```text
 Position sensor not referenced (K1: A1, A2, A3, A4, A5, A6, A7)
@@ -69,7 +67,7 @@ position-sensor warning.
 5. On the smartPAD, open **Applications** and select
    `PositionAndGMSReferencing`.
 6. Select the operating mode required by the installed KUKA reference application
-   (the lab procedure succeeded using its normal automatic reference sequence).
+   (on this cell: its normal automatic reference sequence).
 7. Start the application and follow the smartPAD prompts through the complete A1-A7
    trajectory. Do not interrupt the sequence.
 8. Open **Safety -> Status** and confirm that `Position sensor not referenced` has
@@ -82,15 +80,15 @@ remastering without following the matching KUKA manual and site safety procedure
 
 ## Axis driven outside its limit
 
-Observed on 2026-08-26. A4 was jogged manually to **-121 deg** against a **-120 deg**
-limit. The smartPAD then showed, from the drive rather than from the safety
+An axis jogged past its limit, for example A4 at **-121 deg** against a **-120 deg** limit,
+gives this message on the smartPAD, from the drive rather than from the safety
 configuration:
 
 ```text
 Error in bus interface THIN4MAdapter: hardware limit exceeded, drive 4
 ```
 
-The message could not be acknowledged and KRF was not offered in the mode list, which
+The message cannot be acknowledged and KRF is not offered in the mode list, which
 leaves the axis stuck: T1 enforces the range the axis is already outside of.
 
 **Recovery for this cell: unmaster the offending axis, jog it back inside its range, then
@@ -113,25 +111,22 @@ unmaster.
 ### What it costs
 
 - **The arm has no valid absolute position until it is recalibrated.** Nothing may run
-  against it in the meantime: no FRI session, no `LBRServer`, no `pixi run -e jazzy
-  hardware`.
+  against it in the meantime: no FRI session. `FRITorqueOnly` is stopped on the smartPAD, and
+  `pixi run -e jazzy hardware` is not launched.
 - Recalibration follows the KUKA procedure for this arm, with the correct equipment and
   an authorized user. Follow the Sunrise.OS 1.17 manual, not this file, for the actual
   steps.
 - Afterwards, re-run the A1-A7 position referencing and confirm `Safety -> Status` is
   clear before restarting FRI.
-- Record what was unmastered, when, and the recalibration result. A commissioning history
-  that silently loses mastering data is worse than no history.
+- Record what was unmastered, when, and the recalibration result.
 
 ### Prevention
 
-Jogging is the exposure, not the ROS side. `move_to_home` range-checks its target
-against the axis limits, but the limits it checks are the specification values with no
-working margin, and it does not check the pose it starts from. Both are open items.
+Jogging is the exposure, not the ROS side. On the ROS side `joint_limit_repulsion` of the
+crisp controllers pushes a joint away from its limit, and lbr_fri_ros2's command guard ends the
+session at the position limits of the robot description.
 
 ## Operating modes and unattended operation
-
-Verified on 2026-08-25.
 
 T1 with the enabling switch held is a commissioning mode, not a run mode. The modes
 this cabinet offers:
@@ -166,7 +161,7 @@ smartPAD within reach rather than stowed.
 
 ### Operator safety blocks AUT on this cell
 
-Observed on 2026-08-25 when first selecting AUT:
+With the customer PSM table active, selecting AUT gives:
 
 ```text
 Operator safety is active
@@ -192,14 +187,13 @@ Three legitimate routes:
    operator-safety input. AUT then works as designed and the safety config barely
    changes.
 2. **Deactivate the customer PSM table.** Removes the row that blocks AUT, leaving only
-   KUKA's default safety configuration. Fast, reversible, and the route taken to unblock
-   commissioning on this cell. It buys AUT at the cost of every customer-defined
-   monitoring function, so it is an interim state, not a destination. See
+   KUKA's default safety configuration. Fast, reversible, and what this cell runs with.
+   It buys AUT at the cost of every customer-defined monitoring function. See
    [Deactivating the customer PSM to reach AUT](#deactivating-the-customer-psm-to-reach-aut).
 3. **Reconfigure for collaborative operation.** Replace that row with Power and Force
-   Limiting monitoring so the arm is provably safe to be near without a fence. This is
-   the intended end state for this cell. See
-   [Reconfiguring for collaborative (PFL) operation](#reconfiguring-for-collaborative-pfl-operation).
+   Limiting monitoring (ISO/TS 15066), so the arm is provably safe to be near without a fence.
+   The cell has no such configuration. Its limit values are measured on the cell, with the
+   actual tool and payload at the actual speeds, and are not copied from any document.
 
 **Never bridge or jumper the operator-safety input.** It tells the cabinet a guard is
 closed when nothing is guarding anything, in the one mode where nothing is holding a
@@ -210,7 +204,7 @@ cabinet reporting a guard that does not exist.
 
 ## Deactivating the customer PSM to reach AUT
 
-Verified on 2026-08-26. This is the current configuration of the cell.
+This is the configuration the cell runs with.
 
 Deactivating the customer PSM table clears
 `Operator safety is active / user PSM table row 2` and lets the keyswitch select AUT.
@@ -242,6 +236,14 @@ AUT, keep the smartPAD in reach, and keep people out of the reachable workspace 
 the robot is enabled. This is a commissioning configuration for an empty cell, not a
 configuration to run collaborative work under.
 
+### Capture the baseline before opening the editor
+
+- Safety checksum from `Safety` -> `Status`
+- Screenshots of every row of the current PSM and ESM tables
+- An archived untouched copy of the Sunrise project outside `%USERPROFILE%\SunriseWorkspace`
+  (`sunrise_setup.md` step 2 asks for this already; confirm it exists)
+- Installed option packages from `StationSetup.cat` -> `Software`
+
 ### Procedure
 
 1. Capture the baseline first, per
@@ -254,7 +256,7 @@ configuration to run collaborative work under.
 5. Activate the safety configuration. The cabinet requires the activation to be
    confirmed and then restarts.
 6. Record the **new** safety checksum. It has changed, and it is the new baseline for
-   the pre-FRI gate. The old value is history, not a target.
+   the list [before FRI starts](#before-fri-starts). The old value is not a target.
 7. After the restart, re-check `Safety` -> `Status` for
    `Position sensor not referenced`. A safety configuration activation restarts the
    controller, and the A1-A7 referencing must be redone if the warning is back. See
@@ -270,122 +272,51 @@ archived untouched project copy instead of trying to reconstruct rows by hand.
 
 ### What this does not buy
 
-- **Not unattended startup.** `LBRServer.java`'s four modal dialogs still run in AUT.
-  See [Unattended startup needs more than AUT](#unattended-startup-needs-more-than-aut).
-- **Not a collaborative cell.** No force or velocity limit has been measured or
+- **Not a step at the smartPAD before every start.** `FRITorqueOnly` has no dialogs and
+  opens FRI sessions by itself ([`sunrise_setup.md`](sunrise_setup.md#starting-it)). In AUT, with
+  the application running, a launch of `pixi run -e jazzy hardware` on the PC puts the arm under
+  FRI, and arming it is one more command there.
+- **Not a collaborative cell.** No force, pressure or velocity limit has been measured or
   configured. Tuning CRISP gains still belongs in T1, where releasing the enabling
   switch stops the arm.
-- **Not a permanent state.** The PFL work below is still the plan.
 
-## Reconfiguring for collaborative (PFL) operation
+## FRI and torque control
 
-**Status: not started as of 2026-08-26.** This section is the plan, not a record of
-work done. Nothing below is a validated limit value. The cell currently runs with the
-customer PSM table deactivated instead, which is the interim state described above and
-provides none of what follows.
+What holds for this stack in every operating mode.
 
-This is four pieces of work and only the third happens in Sunrise Workbench.
-
-### 1. Risk assessment
-
-Redo the cell risk assessment first. Changing the safety configuration invalidates
-whatever assessment currently covers this cell. Identify which body regions are
-reachable, at what speeds, with what tool geometry. Sharp or pinching tool features
-frequently dominate the outcome and can force a mechanical change before any
-configuration exists.
-
-### 2. Choose the collaborative mode
-
-ISO 10218 and ISO/TS 15066 define four. Power and Force Limiting is the intended one
-here. Speed and separation monitoring is worth considering if area scanners are
-already available.
-
-### 3. Configure in Sunrise
-
-Reactivate the customer PSM table and populate it with PFL monitoring rows in place of
-the operator-safety row. The relevant AMFs are named approximately as below; read the
-actual list in the 1.17 safety editor, the naming drifts between versions:
-
-- Cartesian velocity monitoring (TCP speed), the primary PFL lever since contact
-  energy scales with it
-- Axis-specific velocity monitoring
-- Axis torque monitoring / external force monitoring
-- Cartesian workspace monitoring and axis range monitoring
-- Standstill monitoring
-
-Reactions available per row: Stop 0 (category 0, drives off immediately), Stop 1
-(braking ramp then drives off), Stop 1 path-maintaining, Stop 2. Prefer
-path-maintaining or Stop 1 over Stop 0 for collaborative work; a category 0 stop on a
-compliant arm holding a load carries its own hazards.
-
-Requires safety rights (`Safety` -> `Activation`, `Safety maintenance technician`).
-
-### 4. Validate by measurement, then sign off
-
-**Limit values are measured, not derived.** ISO/TS 15066 requires that configured
-force and pressure limits are validated against biomechanical limits for each
-contactable body region, using a force/pressure measuring device, with the actual
-tool and payload at the actual speeds. Do not copy limit values from any document,
-including this one. Record the measured values here once they exist.
-
-Then: sign-off by an authorized safety commissioner, record the new safety checksum,
-and update the cell documentation.
-
-### Capture the baseline before opening the editor
-
-- Safety checksum from `Safety` -> `Status`
-- Screenshots of every row of the current PSM and ESM tables
-- An archived untouched copy of the Sunrise project outside `%USERPROFILE%\SunriseWorkspace`
-  (`sunrise_setup.md` step 2 asks for this already; confirm it exists)
-- Installed option packages from `StationSetup.cat` -> `Software`
-
-### How this interacts with FRI and CRISP
-
-- **CRISP will trip the safety monitoring repeatedly during tuning.** A wrong gain
-  accelerates the arm and velocity monitoring fires. That is the system working. It is
-  also why gains are tuned in T1 first, never in AUT.
+- **Gains are tuned in T1 first, never in AUT.** A wrong gain accelerates the arm. In T1 the
+  reduced velocity is monitored and releasing the enabling switch stops the arm.
 - **The ROS-side guards are not protective devices.** `external_torque_limit: 2.0` with
   `external_torque_safety_check: true` in `lbr_system_config.yaml`, and LBR-Stack's
   `safe_stop` command guard, are software on a general-purpose Linux box speaking UDP.
   They are useful. They are not safety-rated and must never be credited as a mitigation
-  in the risk assessment.
-- **The 200 Nm/rad Sunrise joint stiffness currently helps.** The arm is already
-  compliant, which is friendly to force limits. The open item in
-  [`sunrise_setup.md`](sunrise_setup.md) about lowering that stiffness toward zero would
-  leave the arm held only by ROS-side torque commands. That materially changes the
-  safety picture and requires the risk assessment to be revisited. Do not treat it as a
-  tuning tweak.
-- **`position_source: ik_target` and a stiffer Sunrise app change the picture too**
-  ([`position_source.md`](position_source.md)). Under `measured` that spring is centred on the
-  measured position and applies nothing. Under `ik_target` (and, by a little, `lagged`) the
-  position command leads the arm, and the gap times Sunrise's stiffness is a joint torque the
-  robot applies on top of crisp's overlay. Nothing in lbr_fri_ros2's command guard checks that
-  gap; the passthrough's own gap clamp (`max_spring_torque_nm / sunrise_joint_stiffness` per
-  joint) is the guard, and it is ROS-side software like the guards above. Raising Sunrise's
-  stiffness (`LBRServerJointImpedance`'s presets above 200 Nm/rad) is a stiffness change in the
-  same sense as lowering it: it needs the same revisit of the risk assessment before it runs,
-  and `sunrise_joint_stiffness` changed to match in the same step. Raising
-  `max_spring_torque_nm` above the specification's defaults is a limit change, not a tuning
-  step. `position-source set` refuses any such change for `lagged` and `ik_target` (a stiffness
-  other than 200, a larger `max_spring_torque_nm`, a wider gap, a larger `max_joint_step_rad`)
-  unless given `--limit-change-reviewed`, which is for after this review.
-- **Every safety stop kills the FRI session** and needs a full `lbr_bringup` relaunch
-  plus the four smartPAD dialogs. Budget for it in the tuning loop.
+  in the risk assessment. The same holds for the controller manager's return to REST when the
+  update of `cartesian_impedance_controller` fails ([`controllers.md`](controllers.md#rest-and-armed)).
+- **Sunrise's joint stiffness and damping are 0.** `FRITorqueOnly` leaves the arm held only by
+  crisp's torque commands, at REST too ([`sunrise_setup.md`](sunrise_setup.md#joint-stiffness-and-damping-zero)).
+  Sunrise compensates gravity of the arm and of the declared load; a wrong declared load is a
+  force on the arm that only crisp's impedance resists. The stack never leaves the arm without a
+  torque controller: it comes up with `joint_impedance_controller`, a switch activates one crisp
+  controller and deactivates the other in the same strict switch, and a failed update of
+  `cartesian_impedance_controller` ends at `joint_impedance_controller`. A change of the Sunrise
+  stiffness or damping changes the safety picture and requires the risk assessment to be
+  revisited. Do not treat it as a tuning tweak.
+- **The position command carries no torque.** With the stiffness at 0 the position the passthrough
+  writes only steers KUKA's friction compensation, held within `max_gap_rad` of the measured
+  position ([`position_source.md`](position_source.md)). Raising `max_gap_rad` or
+  `max_joint_step_rad` above the defaults is a limit change, not a tuning step.
+- **Every safety stop ends the FRI session** and needs a relaunch of
+  `pixi run -e jazzy hardware`. `FRITorqueOnly` asks nothing for it: while it runs, it opens
+  the next session by itself.
 
-### Unattended startup needs more than AUT
+## Before FRI starts
 
-`LBRServer.java` runs four modal dialogs before opening the FRI session, and they still
-appear in AUT. AUT alone does not give unattended startup. For that, hardcode the
-values in `LBRServer.java` (send period `2`, the FRI client address,
-`JOINT_IMPEDANCE_CONTROL`, `TORQUE`) and wrap the session in a retry loop so it
-reconnects after a drop instead of exiting.
-
-## Gate before FRI
-
-The Windows-side installation of `LBRServer` is a prerequisite and is documented
+The Windows-side installation of `FRITorqueOnly` is a prerequisite and is documented
 separately in [`sunrise_setup.md`](sunrise_setup.md).
 
-Do not start `LBRServer` or `pixi run -e jazzy hardware` until all of these are true:
+Do not start `FRITorqueOnly` or `pixi run -e jazzy hardware` until all of these are true. With
+`FRITorqueOnly` left running, the launch of `hardware` alone opens the FRI session: the list is
+gone through before every launch.
 
 - Position-reference warning is cleared for A1-A7.
 - Sunrise.OS and Sunrise.FRI versions are recorded and the client SDK matches.
@@ -393,71 +324,54 @@ Do not start `LBRServer` or `pixi run -e jazzy hardware` until all of these are 
   value recorded after
   [deactivating the customer PSM](#deactivating-the-customer-psm-to-reach-aut), not the
   pre-FRI-install value. Any *unexplained* change still stops the session.
-- Tool/load data are correct for the physical robot.
+- The load data of the `FTSensor` tool are those of the tool as mounted
+  ([`sunrise_setup.md`](sunrise_setup.md#the-tool-load)). With the joint stiffness at 0 a wrong
+  load is a force on the arm.
 - X66 resolves to a `REACHABLE` neighbour entry from the ROS workstation, carrying
   the MAC recorded for the cabinet.
 - The robot is in T1 for the first commissioning tests.
 - The workspace is clear and the E-stop is available.
-- `LBRServer` is configured for the ROS workstation's address on the robot subnet,
-  a 2 ms send period, `JOINT_IMPEDANCE_CONTROL`, and `TORQUE` client command mode.
+- The application on the cabinet is `FRITorqueOnly`, and its client address is the ROS
+  workstation's on the robot subnet.
 
-The first hardware launch must retain `fri_position_passthrough_controller` and
-`zero_effort_controller` as active while both CRISP torque controllers remain inactive.
+The stack must come up at REST: `fri_position_passthrough_controller` and
+`joint_impedance_controller` active together, `cartesian_impedance_controller` inactive.
 
 ## Moving to the home configuration
 
-The home configuration is `[0, 30, 0, -75, 0, 75, 0]` degrees on A1-A7. It was chosen
-for limit margin and conditioning: every joint at least 45 deg from its limit,
-manipulability sqrt(det(J J^T)) of 0.126 against 0.044 for crisp_py's own iiwa pose and
-exactly 0 at the all-zeros candle pose, which is fully singular and a bad place to start
-tuning a Cartesian impedance controller. `scripts/kuka_crisp.py::HOME_DEGREES` is the
-single source of truth for the number.
+The home configuration is `[0, 30, 0, -75, 0, 75, 0]` degrees on A1-A7. Every joint is at
+least 45 deg from its axis limit, and the manipulability sqrt(det(J J^T)) is 0.126 there; it
+is 0 at the all-zero pose, which is singular. The number is `HOME_DEGREES` in
+`scripts/kuka_crisp.py`.
 
 ### How the move works
 
-The arm is moved by commanding **positions**, not torques. `joint_trajectory_controller`
-takes the position command interfaces for the duration of the move; FRI passes the
-commanded positions to Sunrise's joint impedance controller at the 200 Nm/rad stiffness
-`LBRServer` sets, and `zero_effort_controller` keeps supplying the zero torque overlay
-throughout. Nothing in this workspace commands a torque during a home move.
+The arm is moved at REST by `joint_impedance_controller`, crisp's joint impedance: `--home`
+ramps its joint target on `/lbr/target_joint` from the measured joints to the home, at no more
+than 10 deg/s per joint, and then holds the home target. Sunrise compensates gravity; the
+passthrough writes the measured position, since nothing publishes `/lbr/target_pose`. From
+ARMED, `crisp_session.py --home` first goes to REST with one strict switch. The detail is in
+[`controllers.md`](controllers.md#homing).
 
-`joint_trajectory_controller` and `fri_position_passthrough_controller` claim the same
-position command interfaces, so exactly one may be active. `move_to_home()` in
-`scripts/kuka_crisp.py` swaps them with `STRICT` strictness, runs the trajectory, and
-swaps back in a `finally` block so an aborted or rejected goal still returns the position
-command to the passthrough.
-
-This replaces crisp_py's `Robot.home()`, which cannot be used here: it switches
-controllers through crisp_py's own switcher, which would deactivate
-`zero_effort_controller` and leave the FRI torque overlay unowned while the arm is
-moving, and it sends `BEST_EFFORT`, which reports success after a partial switch.
+crisp_py's `Robot.home()` is not used on this cell: it moves through a
+`joint_trajectory_controller`, which this stack does not have, and its switcher sends
+`BEST_EFFORT`, which reports success after a partial switch.
 
 ### Running it
 
 In T1, enabling switch held, workspace clear, for the whole move:
 
 ```bash
-pixi run -e jazzy session --home
+pixi run -e jazzy python scripts/crisp_session.py --home
 ```
 
-Refusals to expect, all of them deliberate:
-
-- `fri_position_passthrough_controller` or `zero_effort_controller` not active
-- a CRISP torque controller active — switch back to `zero_effort_controller` first
-- a target angle outside the iiwa14 R820 axis limits, checked locally against
-  `[170, 120, 170, 120, 170, 120, 175]` degrees so that an out-of-range target is caught
-  here rather than by the FRI command guard, which reacts by dropping the session
-
-Duration is derived from the largest joint delta at 10 deg/s, so a 165 deg move takes
-16.5 s. Override with `--speed`, upward only with care: the FRI command guard trips on
-**measured** velocity exceeding the URDF limit and answers by stopping the session.
-
-Verified end to end against mock hardware on 2026-08-26: strict swap out, trajectory,
-arrival within 1.3e-6 deg, strict swap back, passthrough active again. **Not yet run on
-the cabinet.**
+It refuses when `fri_position_passthrough_controller` is not active, and when another node
+publishes on `/lbr/target_joint`. After the ramp it waits until every joint is within 1 deg of
+the home or 5 s pass, and prints the final error per joint. Raise `--speed` only with care: the
+FRI command guard trips on **measured** velocity exceeding the limit of the robot description
+and answers by stopping the session.
 
 ### Releasing the enabling switch mid-move
 
-It drops `COMMANDING_ACTIVE`, which tears down the FRI session and every controller on
-it, and needs a full `lbr_bringup` relaunch plus the four smartPAD dialogs. Plan the move
-as one continuous hold.
+It drops `COMMANDING_ACTIVE`, which ends the FRI session and every controller on it, and
+needs a relaunch of `pixi run -e jazzy hardware`. Plan the move as one continuous hold.

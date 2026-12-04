@@ -1,381 +1,182 @@
-"""crisp_py bindings for this KUKA iiwa14 workspace.
+"""This cell from Python: its controllers, the switch between REST and ARMED, and homing.
 
-crisp_py's stock IiwaConfig does not match this cell, in two ways that matter:
-
-1. Its home_config commands A4 = -3*pi/4 (-135 deg). The iiwa14 R820 A4 limit is
-   +/-120 deg, so that pose is unreachable. HOME_DEGREES below replaces it.
-2. Its base_frame is "world", which this description does not publish. The base
-   link is lbr_link_0.
-
-Separately, crisp_py's ControllerSwitcherClient deactivates every active
-controller whose name does not end in "broadcaster" unless it is named in
-controllers_that_should_be_active. On this robot that would deactivate
-fri_position_passthrough_controller, which must stay active for as long as any
-CRISP controller is writing a torque overlay: it is what pins the FRI position
-setpoint to the measured position. Use safe_switch below rather than calling
-robot.controller_switcher_client.switch_controller directly.
-
-It also issues every switch with strictness BEST_EFFORT, which reports success
-after a partial switch. move_to_home below uses strict_switch instead, which
-sends STRICT and therefore fails as a whole or not at all.
+REST is fri_position_passthrough_controller with joint_impedance_controller, ARMED the passthrough
+with cartesian_impedance_controller. The passthrough is always active: FRI takes a position every
+cycle. Sunrise's joint stiffness is zero, so one of the two crisp controllers holds the arm at
+every moment, and a switch activates one and deactivates the other in one STRICT request.
 """
 
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
 
 import numpy as np
 import rclpy
-from controller_manager_msgs.srv import SwitchController
-from crisp_py.robot import Robot, RobotConfig
+from controller_manager_msgs.srv import ListControllers, SwitchController
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import JointState
 
-# Controllers that must remain active across every switch.
-#
-# fri_position_passthrough_controller holds the FRI position setpoint at the
-# measured position. estimated_wrench_interface is the sensor source that
-# force_torque_broadcaster reads, and does not end in "broadcaster", so the
-# stock switcher would drop it.
-HOLD_ACTIVE = [
-    "fri_position_passthrough_controller",
-    "estimated_wrench_interface",
-]
-
-# Degrees. Chosen for limit margin and conditioning, not copied from another arm:
-# every joint sits at least 45 deg from its limit, and manipulability
-# sqrt(det(J J^T)) is 0.126 against 0.044 for crisp_py's pose and exactly 0 at
-# the all-zeros candle pose, which is fully singular.
-HOME_DEGREES = [0.0, 30.0, 0.0, -75.0, 0.0, 75.0, 0.0]
+NS = "/lbr"
+JOINTS = [f"lbr_A{i}" for i in range(1, 8)]
 
 PASSTHROUGH = "fri_position_passthrough_controller"
-TRAJECTORY = "joint_trajectory_controller"
-ZERO_EFFORT = "zero_effort_controller"
-CARTESIAN = "cartesian_impedance_controller"
+REST = "joint_impedance_controller"
+ARMED = "cartesian_impedance_controller"
 
-# The passthrough's position_source values, in the order of the mode slot of its ~/state
-# (docs/position_source.md).
-POSITION_SOURCES = ("measured", "lagged", "ik_target")
-
-# Controllers that write a torque overlay. None of them may be active during a
-# trajectory move: the move commands positions, and a simultaneous overlay would
-# fight the Sunrise impedance controller that is tracking them.
-TORQUE_CONTROLLERS = ["cartesian_impedance_controller", "joint_impedance_controller"]
-
-# iiwa14 R820 axis limits in degrees, from the KUKA specification. Checked
-# locally so an out-of-range target is refused here rather than by the FRI
-# command guard, which reacts by dropping the session.
+# Every joint at least 45 deg from its limit; the all-zeros pose is singular.
+HOME_DEGREES = [0.0, 30.0, 0.0, -75.0, 0.0, 75.0, 0.0]
+# iiwa14 R820 axis limits.
 JOINT_LIMITS_DEG = [170.0, 120.0, 170.0, 120.0, 170.0, 120.0, 175.0]
-
-# Degrees per second, per joint, used to derive the trajectory duration. Well
-# under the axis velocity limits: the FRI command guard trips on *measured*
-# velocity exceeding the URDF limit and answers by stopping the session, and
-# these moves are commissioning moves run in T1 with a hand on the enabling
-# switch. Slow is the whole point.
+# lbr_fri_ros2's command guard ends the FRI session when a measured joint velocity passes the
+# description's limit.
 HOME_SPEED_DEG_S = 10.0
+HOME_TOLERANCE_DEG = 1.0
+HOME_SETTLE_S = 5.0
+TARGET_RATE_HZ = 50.0
 
 
-@dataclass(kw_only=True)
-class KukaIiwaConfig(RobotConfig):
-    """RobotConfig for the lbr-stack iiwa14 bringup in this workspace."""
-
-    joint_names: list = field(
-        default_factory=lambda: [
-            "lbr_A1",
-            "lbr_A2",
-            "lbr_A3",
-            "lbr_A4",
-            "lbr_A5",
-            "lbr_A6",
-            "lbr_A7",
-        ]
-    )
-    home_config: list = field(default_factory=lambda: list(np.deg2rad(HOME_DEGREES)))
-    base_frame: str = "lbr_link_0"
-    target_frame: str = "lbr_link_ee"
-
-
-def make_kuka_robot(namespace: str = "lbr", **kwargs) -> Robot:
-    """Build a crisp_py Robot wired to this workspace's namespace and frames."""
-    return Robot(namespace=namespace, robot_config=KukaIiwaConfig(), **kwargs)
-
-
-def safe_switch(robot: Robot, controller_name: str) -> bool | None:
-    """Switch controllers without ever leaving the arm unheld.
-
-    Three layouts exist; a switch between REST and ARMED is ONE strict switch:
-
-    * REST: joint_trajectory_controller + zero_effort_controller. The trajectory controller
-      holds a FIXED position setpoint, so Sunrise's 200 Nm/rad joint impedance carries the
-      arm. This is what the stack starts in (launch/crisp_hardware.launch.py) and where
-      --home leaves it.
-    * ARMED: fri_position_passthrough_controller + a torque overlay (the CRISP controllers).
-      The passthrough writes its position_source (docs/position_source.md): by default the
-      measured position, so Sunrise contributes nothing and the overlay holds the arm. Its other
-      modes are for cartesian_impedance_controller only (``ik_target`` pulls toward the IK of
-      /lbr/target_pose, which no other overlay tracks), so any other overlay is refused unless
-      the passthrough is in ``measured``.
-    * REST under FRITorqueOnly (launch ``sunrise_app:=FRITorqueOnly``, no
-      joint_trajectory_controller loaded): passthrough + joint_impedance_controller, in any
-      position_source. Sunrise's spring is zero there, so every overlay may run in any mode.
-
-    passthrough + zero_effort -- the old resting state -- holds NOTHING: Sunrise's spring is
-    centred on where the arm already is. The bare arm sagged in it (17 Sep 2026); with the UMI
-    on and undeclared, 21 Sep 2026, it fell as soon as the stack came up. Switching to
-    zero_effort from an armed state therefore goes to REST, never to that pair.
-    """
-    controllers = robot.controller_switcher_client.get_controller_list()
-    active = {c.name for c in controllers if c.state == "active"}
-    sunrise_spring = TRAJECTORY in {c.name for c in controllers}
-
-    if TRAJECTORY in active:
-        if controller_name in TORQUE_CONTROLLERS:
-            check_position_source(robot, controller_name, armed=False)
-            # REST -> ARMED in one step: the overlay and the passthrough take over at the same
-            # control cycle the fixed setpoint and the zero overlay are released.
-            strict_switch(
-                robot,
-                activate=[PASSTHROUGH, controller_name],
-                deactivate=[TRAJECTORY, ZERO_EFFORT],
-            )
-            return True
-        if controller_name == ZERO_EFFORT:
-            return True  # already at rest
-        raise RuntimeError(
-            f"refusing to switch to {controller_name} from rest: only a torque overlay "
-            f"({TORQUE_CONTROLLERS}) or {ZERO_EFFORT} is meaningful here"
-        )
-
-    if PASSTHROUGH not in active:
-        raise RuntimeError(
-            "neither fri_position_passthrough_controller nor joint_trajectory_controller is "
-            "active, so nothing owns the FRI position command. Refusing to switch. "
-            f"Active controllers were: {sorted(active)}"
-        )
-
-    if controller_name == ZERO_EFFORT:
-        # ARMED -> REST: the trajectory controller activates holding the measured position.
-        overlays = sorted(set(TORQUE_CONTROLLERS) & active)
-        strict_switch(
-            robot,
-            activate=[TRAJECTORY, ZERO_EFFORT],
-            deactivate=[PASSTHROUGH, *overlays],
-        )
-        return True
-
-    # ARMED -> another overlay: crisp_py's BEST_EFFORT switch keeps the passthrough active in the
-    # mode it was activated with.
-    if sunrise_spring:
-        check_position_source(robot, controller_name, armed=True)
-    return robot.controller_switcher_client.switch_controller(
-        controller_name,
-        controllers_that_should_be_active=HOLD_ACTIVE,
-    )
-
-
-def position_source_problem(
-    controller_name: str, parameter: str | None, running: str | None, armed: bool
-) -> str | None:
-    """Why ``controller_name`` must not run over the passthrough's position_source, or None.
-
-    ``parameter`` is the passthrough's position_source parameter (None: a build that predates it,
-    which always writes the measured position); ``running`` the mode its ~/state reports (None:
-    none heard), consulted while ``armed``, when the parameter may differ from the active mode.
-    """
-    if controller_name == CARTESIAN or parameter is None:
-        return None
-    why = (
-        f"{controller_name} does not track /lbr/target_pose, and only {CARTESIAN} may run over "
-        f"a passthrough that is not in `measured`: under ik_target Sunrise's spring would pull "
-        f"toward a pose the overlay is not following. REST and "
-        f"`pixi run -e jazzy position-source set measured` first"
-    )
-    if parameter != "measured":
-        return f"{PASSTHROUGH} position_source is {parameter}: {why}"
-    if armed and running != "measured":
-        return f"{PASSTHROUGH} is running {running or 'an unknown mode (no ~/state)'}: {why}"
-    return None
-
-
-def position_source_modes(robot: Robot, armed: bool, timeout: float = 2.0) -> tuple:
-    """(the passthrough's position_source parameter, the mode its ~/state reports).
-
-    The parameter is None when it is not declared (a build that predates it); the running mode
-    is read only while ``armed``, and is None if no ~/state arrived within ``timeout``.
-    """
-    from rcl_interfaces.msg import ParameterType
-    from rcl_interfaces.srv import GetParameters
-    from rclpy.qos import qos_profile_sensor_data
-    from std_msgs.msg import Float64MultiArray
-
-    node = robot.node
-    client = node.create_client(GetParameters, f"{PASSTHROUGH}/get_parameters")
+def call(node: Node, service_type, name: str, request, timeout_s: float = 10.0):
+    """The answer of one service call."""
+    client = node.create_client(service_type, name)
     try:
-        if not client.wait_for_service(timeout_sec=timeout):
-            raise RuntimeError(f"{PASSTHROUGH}/get_parameters is not available.")
-        future = client.call_async(GetParameters.Request(names=["position_source"]))
-        deadline = time.monotonic() + timeout
-        while not future.done():
-            if time.monotonic() > deadline:
-                raise RuntimeError(f"{PASSTHROUGH}/get_parameters did not answer.")
-            time.sleep(0.01)
-        values = future.result().values
+        if not client.wait_for_service(timeout_sec=timeout_s):
+            raise RuntimeError(f"{name} is not available: is the stack up?")
+        future = client.call_async(request)
+        rclpy.spin_until_future_complete(node, future, timeout_sec=timeout_s)
+        if not future.done():
+            raise RuntimeError(f"{name} did not answer in {timeout_s:g} s")
+        return future.result()
     finally:
         node.destroy_client(client)
-    parameter = (
-        values[0].string_value
-        if values and values[0].type == ParameterType.PARAMETER_STRING
-        else None
+
+
+def controller_states(node: Node) -> dict[str, str]:
+    answer = call(
+        node, ListControllers, f"{NS}/controller_manager/list_controllers", ListControllers.Request()
     )
-
-    running = None
-    if armed:
-        heard: list = []
-        subscription = node.create_subscription(
-            Float64MultiArray,
-            f"{PASSTHROUGH}/state",
-            lambda message: heard.append(list(message.data)),
-            qos_profile_sensor_data,
-        )
-        try:
-            deadline = time.monotonic() + timeout
-            while not heard and time.monotonic() < deadline:
-                time.sleep(0.01)
-        finally:
-            node.destroy_subscription(subscription)
-        if heard and heard[-1] and 0 <= int(heard[-1][0]) < len(POSITION_SOURCES):
-            running = POSITION_SOURCES[int(heard[-1][0])]
-    return parameter, running
+    return {controller.name: controller.state for controller in answer.controller}
 
 
-def check_position_source(robot: Robot, controller_name: str, armed: bool) -> None:
-    """Raise unless ``controller_name`` may run over the passthrough's position_source."""
-    if controller_name == CARTESIAN:
-        return
-    problem = position_source_problem(
-        controller_name, *position_source_modes(robot, armed), armed=armed
-    )
-    if problem:
-        raise RuntimeError(f"refusing to switch to {controller_name}: {problem}")
+def cell_state(states: dict[str, str]) -> str:
+    """REST, ARMED, or what is active instead."""
+    active = {name for name, state in states.items() if state == "active"}
+    if PASSTHROUGH in active and REST in active:
+        return "REST"
+    if PASSTHROUGH in active and ARMED in active:
+        return "ARMED"
+    owners = sorted({PASSTHROUGH, REST, ARMED} & active)
+    return f"neither REST nor ARMED (active: {', '.join(owners) or 'none of the three'})"
 
 
-def active_controllers(robot: Robot) -> set[str]:
-    """Names of the controllers the controller manager reports as active."""
-    return {
-        c.name
-        for c in robot.controller_switcher_client.get_controller_list()
-        if c.state == "active"
-    }
-
-
-def strict_switch(
-    robot: Robot,
-    *,
-    activate: list[str],
-    deactivate: list[str],
-    timeout: float = 10.0,
-) -> None:
-    """Switch controllers with STRICT strictness, or raise.
-
-    crisp_py's own switcher sends BEST_EFFORT, which reports success when only
-    part of the switch happened. Swapping the position command interfaces
-    between the passthrough and the trajectory controller must be all-or-nothing:
-    a half-applied swap leaves the FRI position command unowned.
-    """
-    request = SwitchController.Request()
-    request.activate_controllers = activate
-    request.deactivate_controllers = deactivate
-    request.strictness = SwitchController.Request.STRICT
-    request.activate_asap = True
-    request.timeout = rclpy.duration.Duration(seconds=int(timeout)).to_msg()
-
-    client = robot.controller_switcher_client.switch_client
-    if not client.wait_for_service(timeout_sec=timeout):
-        raise RuntimeError("controller_manager/switch_controller is not available.")
-
-    future = client.call_async(request)
-    deadline = time.monotonic() + timeout
-    while not future.done():
-        if time.monotonic() > deadline:
-            raise RuntimeError("Timed out waiting for the controller switch to return.")
-        time.sleep(0.01)
-
-    if not future.result().ok:
+def switch_request(states: dict[str, str], controller: str) -> tuple[list[str], list[str]]:
+    """(activate, deactivate) of the one switch that leaves ``controller`` holding the arm."""
+    if controller not in (REST, ARMED):
+        raise ValueError(f"{controller} is neither {REST} (REST) nor {ARMED} (ARMED)")
+    active = {name for name, state in states.items() if state == "active"}
+    if PASSTHROUGH not in active:
         raise RuntimeError(
-            f"STRICT switch failed. activate={activate} deactivate={deactivate}"
+            f"refusing to switch: {PASSTHROUGH} is not active, so nothing writes the FRI position. "
+            f"Active: {sorted(active)}"
         )
+    if controller in active:
+        return [], []
+    other = ARMED if controller == REST else REST
+    return [controller], [other] if other in active else []
+
+
+def safe_switch(node: Node, controller: str) -> None:
+    """Make ``controller`` the one that holds the arm, in one STRICT switch."""
+    activate, deactivate = switch_request(controller_states(node), controller)
+    if not activate:
+        print(f"{controller} is already active: nothing to switch")
+        return
+    request = SwitchController.Request(
+        activate_controllers=activate,
+        deactivate_controllers=deactivate,
+        strictness=SwitchController.Request.STRICT,
+        activate_asap=True,
+        timeout=rclpy.duration.Duration(seconds=10).to_msg(),
+    )
+    if not call(node, SwitchController, f"{NS}/controller_manager/switch_controller", request).ok:
+        raise RuntimeError(f"STRICT switch failed: activate {activate}, deactivate {deactivate}")
 
 
 def check_within_limits(degrees: list[float]) -> None:
-    """Raise if any target angle is outside the iiwa14 R820 axis limits."""
-    for index, (value, limit) in enumerate(zip(degrees, JOINT_LIMITS_DEG), start=1):
+    for joint, value, limit in zip(JOINTS, degrees, JOINT_LIMITS_DEG):
         if abs(value) > limit:
-            raise ValueError(
-                f"A{index} target {value:.1f} deg exceeds the +/-{limit:.0f} deg limit"
+            raise ValueError(f"{joint} target {value:.1f} deg exceeds the +/-{limit:.0f} deg limit")
+
+
+def ramp(
+    start: np.ndarray, goal: np.ndarray, speed: float, t: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """(position, velocity) at ``t`` seconds of a straight line from ``start`` to ``goal`` on
+    which the joint with the farthest to go moves at ``speed``; ``goal`` and zero once there."""
+    duration = float(np.max(np.abs(goal - start))) / speed
+    if t >= duration:
+        return goal, np.zeros_like(goal)
+    velocity = (goal - start) / duration
+    return start + velocity * t, velocity
+
+
+def home(node: Node, degrees: list[float], speed_deg_s: float = HOME_SPEED_DEG_S) -> np.ndarray:
+    """MOVES THE ARM: ramp crisp's joint target from the measured joints to ``degrees`` at REST, then
+    hold it until every joint is within HOME_TOLERANCE_DEG or HOME_SETTLE_S pass. The arm stays at
+    REST on that target. Returns the last error per joint, degrees."""
+    check_within_limits(degrees)
+    state = cell_state(controller_states(node))
+    if state != "REST":
+        raise RuntimeError(f"refusing to move: the cell is {state}, and homing runs at REST")
+
+    topic = f"{NS}/target_joint"
+    publisher = node.create_publisher(JointState, topic, 10)
+    latest: dict[str, float] = {}
+    subscription = node.create_subscription(
+        JointState,
+        f"{NS}/joint_states",
+        lambda message: latest.update(zip(message.name, message.position)),
+        qos_profile_sensor_data,
+    )
+    try:
+        if node.count_publishers(topic) > 1:
+            raise RuntimeError(
+                f"refusing to move: another node publishes {topic}, and crisp ignores a target "
+                "topic with more than one publisher"
             )
+        deadline = time.monotonic() + 10.0
+        while not set(JOINTS) <= latest.keys():
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"no {NS}/joint_states within 10 s: is the stack up?")
+            rclpy.spin_once(node, timeout_sec=0.1)
 
+        def measured() -> np.ndarray:
+            return np.array([latest[joint] for joint in JOINTS])
 
-def move_to_home(
-    robot: Robot,
-    degrees: list[float] | None = None,
-    speed_deg_s: float = HOME_SPEED_DEG_S,
-) -> None:
-    """Move the arm to a joint configuration through the trajectory controller.
-
-    This is the equivalent of crisp_py's Robot.home() for this cell. It cannot be
-    Robot.home() itself: that calls the stock switcher, which would deactivate
-    zero_effort_controller and leave the FRI torque overlay unowned while the arm
-    is moving.
-
-    The move commands positions. FRI hands them to Sunrise's joint impedance
-    controller, at the 200 Nm/rad stiffness LBRServer sets, with the zero torque
-    overlay still supplied by zero_effort_controller throughout.
-
-    Run it in T1 with the enabling switch held and the workspace clear. Releasing
-    the switch mid-move drops the FRI session and costs a full relaunch.
-    """
-    target = list(HOME_DEGREES if degrees is None else degrees)
-    if len(target) != len(JOINT_LIMITS_DEG):
-        raise ValueError(
-            f"Expected {len(JOINT_LIMITS_DEG)} joint angles, got {len(target)}"
+        start = measured()
+        goal = np.deg2rad(degrees)
+        speed = np.deg2rad(speed_deg_s)
+        duration = float(np.max(np.abs(goal - start))) / speed
+        print(
+            f"largest joint delta {np.rad2deg(np.max(np.abs(goal - start))):.1f} deg, "
+            f"ramp over {duration:.1f} s at {speed_deg_s:g} deg/s"
         )
-    check_within_limits(target)
-
-    active = active_controllers(robot)
-    if PASSTHROUGH not in active and TRAJECTORY not in active:
-        raise RuntimeError(
-            f"neither {PASSTHROUGH} nor {TRAJECTORY} is active, so the FRI session is not in a "
-            f"state to be handed the position command. Active controllers were: {sorted(active)}"
-        )
-    if ZERO_EFFORT not in active:
-        raise RuntimeError(
-            f"{ZERO_EFFORT} is not active. The torque overlay must be owned and zero for "
-            f"the whole move. Active controllers were: {sorted(active)}"
-        )
-    overlapping = sorted(set(TORQUE_CONTROLLERS) & active)
-    if overlapping:
-        raise RuntimeError(
-            f"Refusing to move: torque overlay controllers are active: {overlapping}. "
-            f"Switch back to {ZERO_EFFORT} first."
-        )
-
-    start = np.rad2deg(np.asarray(robot.joint_values, dtype=float))
-    delta = np.max(np.abs(np.asarray(target) - start))
-    duration = max(delta / speed_deg_s, 2.0)
-
-    print(
-        f"largest joint delta {delta:.1f} deg, moving over {duration:.1f} s at {speed_deg_s} deg/s"
-    )
-
-    if TRAJECTORY not in active:
-        strict_switch(robot, activate=[TRAJECTORY], deactivate=[PASSTHROUGH])
-    # The trajectory controller is NOT handed back to the passthrough afterwards, whatever
-    # happens. It used to be, and that left passthrough + zero_effort: a setpoint that follows
-    # the measured position, so nothing holds the arm (see safe_switch). Staying here is REST:
-    # the arm holds at its last commanded setpoint -- home, or wherever an aborted goal stopped
-    # -- until safe_switch arms an overlay in one step.
-    robot.joint_trajectory_controller_client.send_joint_config(
-        robot.config.joint_names,
-        list(np.deg2rad(target)),
-        duration,
-        blocking=True,
-    )
+        began = time.monotonic()
+        tick = 0
+        while True:
+            t = time.monotonic() - began
+            position, velocity = ramp(start, goal, speed, t)
+            message = JointState(name=JOINTS, position=position.tolist(), velocity=velocity.tolist())
+            message.header.stamp = node.get_clock().now().to_msg()
+            publisher.publish(message)
+            error = np.rad2deg(measured() - goal)
+            if t >= duration and (
+                np.max(np.abs(error)) <= HOME_TOLERANCE_DEG or t >= duration + HOME_SETTLE_S
+            ):
+                return error
+            tick += 1
+            while (left := began + tick / TARGET_RATE_HZ - time.monotonic()) > 0:
+                rclpy.spin_once(node, timeout_sec=left)
+    finally:
+        node.destroy_subscription(subscription)
+        node.destroy_publisher(publisher)

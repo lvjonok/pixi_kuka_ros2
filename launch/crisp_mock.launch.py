@@ -22,10 +22,8 @@ def _nodes(context) -> list:
     controllers_umi = PathJoinSubstitution(
         [FindPackageShare("pixi_kuka_ros2"), "config", "controllers_umi.yaml"]
     )
-    # tool:=none is upstream's bare iiwa14, the description every excitation and teleop session
-    # so far ran on. tool:=umi is the same arm and the same ros2_control block (byte-identical,
-    # checked 21 Sep 2026) plus the UMI, and it moves the Cartesian endpoint to the camera --
-    # see config/controllers_umi.yaml for who must NOT run against that.
+    # tool:=none is upstream's bare iiwa14. tool:=umi is the same arm and ros2_control block plus
+    # the UMI, with the Cartesian endpoint at the camera (config/controllers_umi.yaml).
     tool = LaunchConfiguration("tool").perform(context)
     if tool == "umi":
         robot_xacro = PathJoinSubstitution(
@@ -94,10 +92,10 @@ def _nodes(context) -> list:
         arguments=[
             "--controller-manager",
             "controller_manager",
+            "--activate-as-group",
             "joint_state_broadcaster",
-            # Same REST as crisp_hardware.launch.py: trajectory + zero effort.
-            "joint_trajectory_controller",
-            "zero_effort_controller",
+            "fri_position_passthrough_controller",
+            "joint_impedance_controller",
             "pose_broadcaster",
             "twist_broadcaster",
         ],
@@ -113,8 +111,6 @@ def _nodes(context) -> list:
             "controller_manager",
             "--inactive",
             "cartesian_impedance_controller",
-            "joint_impedance_controller",
-            "fri_position_passthrough_controller",
         ],
     )
 

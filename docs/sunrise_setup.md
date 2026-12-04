@@ -1,8 +1,16 @@
 # Sunrise controller setup for FRI
 
-Windows-side procedure for installing the `LBRServer` FRI application on the
-cabinet. Complete this before any step in
-[`commissioning_protocol.md`](commissioning_protocol.md).
+Windows-side procedure for installing the FRI application of [`sunrise/src/`](../sunrise/src) on the
+cabinet. Complete this before any step in [`commissioning_protocol.md`](commissioning_protocol.md).
+
+`sunrise/src/` holds the Java files at their paths in the Sunrise project:
+
+| File | What it is |
+| --- | --- |
+| [`lbr_fri_ros2/FRITorqueOnly.java`](../sunrise/src/lbr_fri_ros2/FRITorqueOnly.java) | The FRI application: `TORQUE` client command mode, joint stiffness 0 and damping 0 on every joint, no dialogs |
+| [`tools/FTSensor.java`](../sunrise/src/tools/FTSensor.java) | The name of the tool on the flange. Its load lives in the project's `src/RoboticsAPI.data.xml` |
+
+`FRITorqueOnly` attaches the `FTSensor` tool to the flange, so Sunrise compensates the declared load.
 
 ## Versions to match
 
@@ -29,17 +37,16 @@ What this workspace needs, whatever the addresses turn out to be:
 
 - The ROS workstation must have an address on the **same subnet as X66**, on the
   interface cabled to it.
-- That address must be one of the two in `client_names_` in `LBRServer.java`, or
-  you edit that array. Stock values are `172.31.1.148` and `192.170.10.1`.
+- That address must be the client address in `FRITorqueOnly.java`, `172.31.1.148`, or you edit
+  `_clientName` there.
 - The cabinet needs **no gateway and no internet route**. Sunrise.OS is not
   hardened for exposure to a general network, and nothing here requires the
   controller to reach anything but the ROS workstation.
 - Exactly one default route may exist on the workstation, and it is not the
   robot one.
 
-The simplest arrangement, and the one this workspace was commissioned on, is a
-second address on the workstation's existing NIC rather than a controller-side
-change:
+The simplest arrangement, and the one this cell uses, is a second address on the
+workstation's existing NIC rather than a controller-side change:
 
 ```text
 workstation  <nic> --+
@@ -60,12 +67,7 @@ nmcli con up "<connection-name>"
 
 Keeping the cabinet on its factory address avoids a `StationSetup.cat` install,
 and therefore a reboot and a re-verification of the safety configuration and the
-A1-A7 referencing. It also means `LBRServer.java` runs unmodified.
-
-For a second robot later, change the *new* cabinet during its own commissioning
-rather than moving this one. Two robots on one ROS host also need distinct FRI
-ports, distinct ROS namespaces, and distinct `robot_name` frame prefixes, and
-stock `LBRServer.java` exposes no port selector.
+A1-A7 referencing. It also means `FRITorqueOnly.java` needs no edit.
 
 ### Record the MAC, not just the address
 
@@ -80,20 +82,13 @@ of a Sunrise controller returns `139/netbios-ssn`, `445/microsoft-ds`, and
 the Linux hosts on a lab subnet even if the MAC is unknown.
 
 `30200/tcp` reads as closed and that is correct: FRI is UDP, and the port only
-listens while `LBRServer` is running on the smartPAD.
+listens while an FRI application is running on the smartPAD.
 
-### A cautionary note on addresses found by guesswork
+### Read the address, do not infer it
 
-An early revision of this workspace recorded a cabinet address on the lab subnet,
-identified by watching ARP while X66 was unplugged and replugged. It did not
-reproduce: a full ARP sweep of that subnet with X66 connected and again with it
-disconnected returned the same hosts in both states, and the recorded address
-answered in neither. The controller was on the factory `172.31.1.0/24` subnet the
-whole time.
-
-Confirm against the controller itself — the smartPAD screen, Workbench's
-connection, or a matched MAC. Do not carry forward an address that was inferred
-rather than read.
+Confirm the address against the controller itself: the smartPAD screen, Workbench's
+connection, or a matched MAC. An address inferred from watching ARP while X66 is unplugged
+and replugged can belong to another host.
 
 ## Debugging X66 reachability
 
@@ -106,8 +101,7 @@ the addresses below are the KUKA factory defaults.
 ### Do not use ping as the test
 
 The cabinet does not answer ICMP echo requests. A silent `ping` means nothing at all,
-in either direction, and reading it as "the robot is down" is how a wrong address
-survives in a note for weeks.
+in either direction.
 
 Test with ARP instead. ARP is answered by the NIC itself, below any firewall, so it
 reports whether the controller is physically on the wire regardless of what Sunrise is
@@ -162,9 +156,8 @@ is transmitting and the problem is physical or the cabinet is not finished booti
 
 ### 5. Read the switch LED correctly
 
-**A red LED on the X66 port can be a working link.** Observed once: the port showed
-red while the cabinet was booting, and the same port carried a confirmed ARP reply
-from the controller minutes later with nothing recabled.
+**A red LED on the X66 port can be a working link.** A port that shows red while the
+cabinet boots can carry the controller's ARP reply minutes later with nothing recabled.
 
 On many multi-gig switches the per-port LED encodes negotiated speed rather than
 health — green for a 10G link, amber or red below it. The KLI negotiates well under
@@ -176,8 +169,8 @@ the X66 port, or a dead switch port.
 
 The KLI comes up late in the Sunrise boot. A cabinet that is powered but still booting
 is completely silent: no ARP reply, no link-up frame, nothing in a passive capture.
-This has happened here: steps 2 through 4 all came back empty and the same scan
-succeeded a few minutes later with no change to either end.
+Steps 2 through 4 can all come back empty and the same scan succeed a few minutes later
+with no change to either end.
 
 Before concluding that the robot is unreachable, confirm the smartPAD has finished
 starting and re-run step 2.
@@ -189,21 +182,13 @@ cabinet WorkVisual is the fieldbus and I/O editor that Workbench launches for
 `IOConfiguration.wvs`. It cannot create a Sunrise project, edit `StationSetup.cat`,
 install option packages, or synchronize Java applications.
 
-## Two corrections to the upstream guide
+## The upstream guide
 
 LBR-Stack's
 [hardware setup guide](https://lbr-stack.readthedocs.io/en/latest/lbr_fri_ros2_stack/lbr_fri_ros2_stack/doc/hardware_setup.html)
-is otherwise accurate, but two of its steps do not apply here.
-
-1. **`LBRServer.java` is not on the branch the guide tells you to clone.** The guide
-   clones `fri-$FRI_CLIENT_VERSION`. In the 1.x line, `server_app/LBRServer.java`
-   exists only on the `ros2-fri-1.15` branch of `lbr-stack/fri`; branches `fri-1.11`
-   through `fri-1.17` contain the C++ client SDK and no `server_app/` directory.
-   Take the Java file from `ros2-fri-1.15` regardless of the FRI version in use. The
-   Sunrise FRI Java API is unchanged across these minor versions.
-2. **The guide assumes a fresh project.** This cabinet already carries a project with
-   a valid safety configuration and referencing state. Load that project from the
-   controller instead of creating a new one.
+covers the installation of FRI on the cabinet. It assumes a fresh project. This cabinet already
+carries a project with a valid safety configuration and referencing state: load that project from
+the controller instead of creating a new one.
 
 ## Procedure
 
@@ -220,11 +205,11 @@ is otherwise accurate, but two of its steps do not apply here.
    `StationSetup.cat` -> `Software`.
 
    Installing FRI must not change the checksum. A deliberate safety configuration
-   change does, and this cell has had one: the customer PSM table is deactivated so
-   that AUT can be selected. Record the checksum from *after* that change as the
-   baseline the later steps compare against, and see
+   change does. On this cell the customer PSM table is deactivated so that AUT can be
+   selected: the checksum of that configuration is the baseline the later steps compare
+   against, and
    [`commissioning_protocol.md`](commissioning_protocol.md#deactivating-the-customer-psm-to-reach-aut)
-   for what that change removed.
+   says what that configuration leaves out.
 
 4. Determine whether FRI is already installed. If the smartPAD application list
    contains `LBRJointSineOverlay`, `LBRTorqueSineOverlay`, and
@@ -238,141 +223,86 @@ is otherwise accurate, but two of its steps do not apply here.
    step 3 afterwards, and re-check that the A1-A7 position-reference warning is
    still cleared.
 
-6. Create the application package: right-click `src` -> `New` -> `Package`, named
-   exactly `lbr_fri_ros2`. The name must match `package lbr_fri_ros2;` on line 1 of
-   `LBRServer.java` or the project will not build.
+6. If the project has no package `lbr_fri_ros2`, create it: right-click `src` -> `New` ->
+   `Package`, named exactly `lbr_fri_ros2`. The name must match `package lbr_fri_ros2;` in
+   `FRITorqueOnly.java` or the project will not build.
 
-7. Copy in the server application:
+7. Copy [`sunrise/src/lbr_fri_ros2/`](../sunrise/src/lbr_fri_ros2) and
+   [`sunrise/src/tools/`](../sunrise/src/tools) of this repo into `src\` of the project. The app needs
+   the `FTSensor` tool template in `src\RoboticsAPI.data.xml`, which the project loaded from the
+   cabinet has. No edit to the files is required: the client is
+   `172.31.1.148`, the address the ROS workstation holds on the robot subnet, on port `30200`. If
+   your workstation uses a different address, `_clientName` is what must be edited.
 
-   ```powershell
-   git clone https://github.com/lbr-stack/fri.git -b ros2-fri-1.15 $HOME\Downloads\fri
-   copy $HOME\Downloads\fri\server_app\LBRServer.java $HOME\SunriseWorkspace\<project>\src\lbr_fri_ros2\
-   ```
+8. Refresh `src` in Workbench, confirm `FRITorqueOnly` compiles, and **synchronize
+   applications**. Nothing else: no `StationSetup.cat` install, no option package, no safety
+   configuration edit, no reboot. `FRITorqueOnly` should now appear in the smartPAD
+   application list.
 
-   No edit to the file is required. `LBRServer.java` hardcodes
-   `client_names_ = {"172.31.1.148", "192.170.10.1"}`, and `172.31.1.148` is the
-   address the ROS workstation holds on the robot subnet. If your workstation uses
-   a different address, that array is what must be edited.
-
-8. Refresh `src` in Workbench, confirm `LBRServer` compiles, and synchronize
-   applications. `LBRServer` should now appear in the smartPAD application list.
+9. Read the safety checksum on the smartPAD again. It must equal step 3's. If it does not, stop
+   and restore the archived project; do not run the application.
 
 Running applications from the smartPAD may require `Safety maintenance technician`
 rights, activated under `Safety` -> `Activation`.
 
-## Startup order
+Some FRI drivers' setup guides press `Install` in `StationSetup.cat` (which wipes and reboots the
+cabinet) and uncheck External EMERGENCY STOP, Operator Protection and Safety Stop in the Customer
+PSM. None of that is needed for this application and none of it may be done on this cell: the
+application goes in by the sync above.
 
-`LBRServer.initialize()` runs four modal dialogs and then calls
-`fri_session_.await(10, TimeUnit.SECONDS)`. This is a **10 second window**, not an
-indefinite wait: on timeout the application logs the error and returns.
+## Starting it
 
-Start the ROS side first, then answer the dialogs:
+`FRITorqueOnly` asks nothing: it has no dialogs. Its values are in the file: client
+`172.31.1.148` on port `30200`, send period 2 ms, the `TORQUE` client command mode.
+
+Select `FRITorqueOnly` in the smartPAD application list and start it. It opens an FRI session
+and waits for the client, an hour at a time (`friSession.await(3600, TimeUnit.SECONDS)`); on a
+timeout it closes the session and opens the next, so it waits for as long as it runs. The ROS
+side may be started before or after it:
 
 ```bash
 pixi run -e jazzy hardware
 ```
 
-Dialog answers for this workspace:
+With the client connected it runs a `PositionHold` under its joint impedance with the FRI torque
+overlay. When that motion returns, the session is closed and the loop in `run()` opens the next
+one:
 
-| Dialog | Answer |
-| --- | --- |
-| FRI send period [ms] | `2` |
-| Remote IP address | `172.31.1.148` |
-| FRI control mode | `JOINT_IMPEDANCE_CONTROL` |
-| FRI client command mode | `TORQUE` |
+- A restart of `hardware` brings the FRI session back with nobody at the smartPAD. With the
+  application left running, a launch on the PC is all it takes to put the arm under FRI: the
+  list [before FRI starts](commissioning_protocol.md#before-fri-starts) is gone through before
+  every launch.
+- The application has no end of its own. It runs until it is stopped on the smartPAD.
 
-## Open item: Sunrise joint stiffness
+## Joint stiffness and damping zero
 
-`LBRServer.java` hardcodes `new JointImpedanceControlMode(200, 200, 200, 200, 200,
-200, 200)`, that is 200 Nm/rad on every axis. In `TORQUE` client command mode the
-CRISP overlay is added on top of that impedance law, so Sunrise actively pulls back
-toward the held position and works against `cartesian_impedance_controller`.
+`FRITorqueOnly.java` runs `new JointImpedanceControlMode(0, 0, 0, 0, 0, 0, 0)` with
+`setDampingForAllJoints(0.0)`. Sunrise then compensates gravity of the arm and of the declared tool
+load, and adds the client's torque. The position FRI carries adds no torque: it only steers KUKA's
+friction compensation, which acts in the direction of the commanded position and switches off
+while the arm sits at it. All stiffness and damping are crisp's
+([`controllers.md`](controllers.md)).
 
-Run the first zero-overlay bringup at the stock 200 Nm/rad and decide from measured
-behaviour. Lowering it toward zero means the arm is held only by the ROS-side torque
-commands, which is a separate commissioning decision with its own safety review, not
-a tuning tweak.
+- **Only crisp's controllers hold the arm**, at REST too: `joint_impedance_controller` there,
+  `cartesian_impedance_controller` when ARMED. Without a torque controller the arm floats,
+  gravity compensated, and drifts by any error of the declared load.
+- Running with the spring at zero is part of the safety picture
+  ([`commissioning_protocol.md`](commissioning_protocol.md#fri-and-torque-control)); a change of
+  the stiffness or the damping in the file is a commissioning decision, not a tuning step.
 
-## Second app: `LBRServerJointImpedance` (stiffness and damping presets)
+## The tool load
 
-[`sunrise/LBRServerJointImpedance.java`](../sunrise/LBRServerJointImpedance.java) is
-`LBRServer` with the control mode fixed to `JOINT_IMPEDANCE_CONTROL` and the command mode to
-`TORQUE`, plus a stiffness and a damping preset dialog
-([`position_source.md`](position_source.md#sunrise-side-second-app-optional-for-stiffness-above-200)).
-It is installed **beside** `LBRServer`, which stays as it is and remains the app to run unless
-a test calls for another preset. The file has **not been compiled**: there is no Sunrise SDK on
-Linux, so the first build is the Workbench one below.
-
-### Install: sync applications only
-
-1. Load the project from the cabinet and archive an untouched copy, as in steps 1-2 of the
-   [Procedure](#procedure). Record the safety configuration checksum (step 3).
-2. Open the retrieved `src/lbr_fri_ros2/LBRServer.java` and read its
-   `JointImpedanceControlMode(...)` line and any `setDampingForAllJoints(...)` call. The first
-   entry of each preset dialog is meant to be exactly that: 200 Nm/rad on every joint and
-   damping 0.3. The 0.3 is the operator's recollection of the 26 Sep 2026 change
-   ([`config/tune/README.md`](../config/tune/README.md), sweep 5), not a value read from the
-   cabinet. If the cabinet's copy differs, edit the first entries of `stiffness_presets_` /
-   `damping_presets_` (and their labels) to match it before going on. **No
-   `setDampingForAllJoints(...)` call means damping 0.7**, KUKA's default for a
-   `JointImpedanceControlMode` (the stock lbr-stack `ros2-fri-1.15` `LBRServer.java` has none).
-   Then today is 0.7, not 0.3: make the first damping preset `0.7` labelled `0.7 (today)`, keep
-   `0.3` as a separate option (drop the now duplicate `0.7 (KUKA default)` entry), and correct
-   the "damping 0.3" in [`position_source.md`](position_source.md) and the app's header comment.
-3. Copy `LBRServerJointImpedance.java` into `src/lbr_fri_ros2/` next to `LBRServer.java`. The
-   package already exists from the `LBRServer` install; the file's first line is
-   `package lbr_fri_ros2;`.
-4. Refresh `src`, confirm both applications compile, and **synchronize applications**. Nothing
-   else: no `StationSetup.cat` install, no option package, no safety configuration edit, no
-   reboot.
-5. Read the safety checksum on the smartPAD again. It must equal step 1's. If it does not,
-   stop and restore the archived project; do not run the app.
-
-**Do not copy Drake's provisioning.** drake-iiwa-driver's README presses `Install` in
-`StationSetup.cat` (which wipes and reboots the cabinet) and unchecks External EMERGENCY STOP,
-Operator Protection and Safety Stop in the Customer PSM. None of that is needed for this app and
-none of it may be done on this cell: the app uses only API calls `LBRServer` and Drake's torque
-driver already make, and goes in by the sync above.
-
-### Run it
-
-Choose `LBRServerJointImpedance` in the smartPAD application list instead of `LBRServer`. The
-[Startup order](#startup-order) is the same (ROS side first, then a 10 second window after the
-last dialog). Four dialogs:
-
-| Dialog | Answer | Options |
-| --- | --- | --- |
-| FRI send period [ms] | `2` | as `LBRServer` |
-| Remote IP address | `172.31.1.148` | as `LBRServer` |
-| Joint impedance stiffness | `200 all (today)` unless the test says otherwise | `200 all (today)`, `500 all`, `1000 A1-A3, 500 A4-A7 (Drake)` |
-| Joint impedance damping | `0.3 (today)` unless the test says otherwise | `0.3 (today)`, `0.7 (KUKA default)`, `1.0 (Drake)` |
-
-The first option of each dialog reproduces today's `LBRServer`. The app logs every answer and,
-before holding position, the stiffness array, damping and command mode it runs with; read the
-smartPAD log to confirm them.
-
-### The stiffness rule
-
-**`sunrise_joint_stiffness` of `fri_position_passthrough_controller` must equal the preset the
-app is running.** FRI does not report the stiffness, so the controller cannot read it; it takes
-the parameter on trust and computes its gap clamp from it,
-`|q_cmd - q| <= max_spring_torque_nm / sunrise_joint_stiffness`. A config left at 200 while the
-app runs at 1000 lets through five times the intended spring torque. So:
-
-- Change the preset and the parameter in the same step, with the controller at REST; the
-  parameter takes effect at the next activation. `position-source set` refuses a stiffness other
-  than 200 for `lagged` and `ik_target` unless given `--limit-change-reviewed` (after the review
-  the commissioning protocol requires); it prints the resulting gap and torque first.
-- Write the running preset (stiffness and damping) into the session's notes; damping is not a
-  controller parameter and appears nowhere else.
-- Any preset above 200 only after the safety review
-  [`commissioning_protocol.md`](commissioning_protocol.md) requires, and only with
-  `position_source` validated at 200 first ([`position_source.md`](position_source.md#plan-and-gates)).
+Sunrise compensates gravity for the arm and for the load declared on the `FTSensor` tool; any other
+weight on the flange is held by crisp's controllers alone. `FRITorqueOnly` logs a warning when the
+tool has no load data. Determine the load with the tool as mounted. A load data determination on
+the smartPAD writes the load into the cabinet's `src/RoboticsAPI.data.xml`. **Load the project from
+the controller into Workbench before the next synchronisation**: a synchronisation from an older
+project writes the old load back.
 
 ## Network caveat
 
 A 2 ms FRI send period on a switch shared with general lab traffic is exposed to
-jitter, and FRI drops the session on connection-quality degradation. If `LBRServer`
-logs quality, jitter, or latency warnings, the fix is a dedicated link — a second NIC
-or USB-Ethernet adapter in the workstation, cabled directly to X66 — not a longer
-send period.
+jitter, and FRI drops the session on connection-quality degradation. `FRITorqueOnly` does not
+log the connection quality: a dropped session shows on the ROS side, where the driver logs
+`LBR left COMMANDING_ACTIVE` and closes its FRI client. The fix is a dedicated link (a second NIC
+or USB-Ethernet adapter in the workstation, cabled directly to X66), not a longer send period.

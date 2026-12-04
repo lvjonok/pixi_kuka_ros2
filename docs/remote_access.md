@@ -15,8 +15,8 @@ pixi run -e jazzy hardware
 ## Use a multiplexer
 
 Bringup, status, and any move each need their own shell, and the bringup must outlive
-the SSH connection while you walk to the smartPAD to answer `LBRServer`'s four
-dialogs. A dropped SSH session takes the FRI session with it otherwise.
+the SSH connection while you walk to the smartPAD to start `FRITorqueOnly`. A dropped
+SSH session takes the FRI session with it otherwise.
 
 ```bash
 ssh <user>@<workstation>
@@ -27,7 +27,7 @@ pixi run -e jazzy hardware          # leave running; detach with Ctrl-b d
 In a second window (`Ctrl-b c`) on the same host:
 
 ```bash
-pixi run -e jazzy session           # status only, safe to run at any time
+pixi run -e jazzy python scripts/crisp_session.py   # status only, safe to run at any time
 pixi run -e jazzy controllers
 ```
 

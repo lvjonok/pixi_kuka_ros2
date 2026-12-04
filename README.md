@@ -1,27 +1,43 @@
 # KUKA LBR iiwa 14 R820 + CRISP with Pixi
 
-Pixi-managed ROS 2 Jazzy workspace that drives a **KUKA LBR iiwa 14 R820** over the
-Fast Robot Interface with CRISP joint and Cartesian torque control.
+The ROS 2 driver stack of a KUKA LBR iiwa 14 R820, in one pixi environment (Jazzy from RoboStack): the arm
+over KUKA's Fast Robot Interface with [`lbr_fri_ros2_stack`](https://github.com/lbr-stack/lbr_fri_ros2_stack),
+torque control with [`crisp_controllers`](https://github.com/learnsyslab/crisp_controllers), and one
+controller of its own that joins them.
 
-- ROS 2 Jazzy from RoboStack, managed by [Pixi](https://pixi.sh)
-- [`lbr_fri_ros2_stack`](https://github.com/lbr-stack/lbr_fri_ros2_stack) for FRI
-- [`crisp_controllers`](https://github.com/learnsyslab/crisp_controllers) for torque control
-- a small FRI adapter supplying the position half of KUKA's position-plus-torque-overlay command
+The cabinet runs one Sunrise application, [`FRITorqueOnly`](sunrise/src/lbr_fri_ros2/FRITorqueOnly.java):
+FRI in `TORQUE` client command mode with Sunrise's joint stiffness and damping at 0 on every joint. Sunrise
+compensates gravity of the arm and of the declared tool load and adds the torque crisp writes. Nothing else
+holds the arm. FRI also takes a joint position every cycle; with the stiffness at 0 it adds no torque and
+only steers KUKA's friction compensation. `fri_position_passthrough_controller` writes it: the IK of
+crisp's Cartesian target, held within a small gap of the measured position, or the measured position when
+there is no fresh target.
 
-> CRISP torque controllers load **inactive** by design. Commission the driver and
-> state feedback before activating any of them. Every step that moves the arm belongs
-> in T1 with the enabling switch held.
+The stack is in one of two states. The passthrough is active in both.
+
+| State | Active | What holds the arm |
+| --- | --- | --- |
+| REST | `fri_position_passthrough_controller`, `joint_impedance_controller` | crisp's joint impedance, 100/100/75/75/40/25/15 Nm/rad, on its joint target |
+| ARMED | `fri_position_passthrough_controller`, `cartesian_impedance_controller` | crisp's Cartesian impedance on `/lbr/target_pose`, with the same joint impedance in its nullspace |
+
+It comes up at REST. A switch is one strict switch that activates one torque controller and deactivates the
+other in the same call, so there is no moment with neither. When the update of
+`cartesian_impedance_controller` fails, the controller manager deactivates it and activates
+`joint_impedance_controller` in the same control cycle (`fallback_controllers` in
+`config/controllers.yaml`): ARMED ends at REST.
+
+> Every step that moves the arm belongs in T1 with the enabling switch held.
 
 ## Quick start (no robot needed)
 
 ```bash
-pixi run -e jazzy setup     # clone sources and build; slow the first time
-pixi run -e jazzy mock      # mock hardware bringup
-pixi run -e jazzy session   # second terminal: controller states and joint positions
+pixi run -e jazzy setup           # clone sources and build; slow the first time
+pixi run -e jazzy mock-loopback   # mock hardware bringup, DDS on loopback
+pixi run -e jazzy session         # second terminal: controllers, joints, pose
 ```
 
-That exercises package discovery, URDF names, parameters, and claimed interfaces
-without a cabinet. It does not reproduce KUKA dynamics or validate torque gains.
+That exercises package discovery, URDF names, parameters, and claimed interfaces without a cabinet. It
+does not reproduce KUKA dynamics: the mock arm does not move under torque commands.
 
 ## Tasks
 
@@ -32,27 +48,33 @@ All run as `pixi run -e jazzy <task>`. Arbitrary commands work too, for example
 | --- | --- | --- |
 | `setup` | Import sources and build. Idempotent. | no |
 | `sources` / `build` | The two halves of `setup`. | no |
-| `test-controllers` | Rebuild this package with tests on and run its gtests (the `position_source` law). Run `build` first. | no |
-| `test-scripts` | pytest of the operator scripts' decision logic (`test/*.py`), against fakes, no ROS graph. | no |
+| `test-controllers` | Rebuild this package with tests on and run its gtests (the passthrough's law). Run `build` first. | no |
+| `test-scripts` | pytest of `scripts/kuka_crisp.py`'s switch and ramp logic, no ROS graph. | no |
 | `mock` | Mock hardware bringup, no cabinet required. | no |
 | `mock-loopback` | As `mock`, DDS pinned to loopback for single-host use. | no |
-| `hardware` | Real FRI bringup. Requires `LBRServer` on the smartPAD. | no, but arms the robot |
-| `hardware-umi` | As `hardware`, with the UMI in the description and the Cartesian endpoint at `lbr_umi_camera`. | no, but arms the robot |
-| `mock-umi` | Mock bringup of the same, on loopback. | no |
+| `mock-umi` | Mock bringup with the UMI, on loopback. | no |
+| `hardware` | Real FRI bringup. Requires `FRITorqueOnly` on the smartPAD. | it opens the FRI session and holds the arm at REST |
+| `hardware-umi` | As `hardware`, with the UMI in the description and the Cartesian endpoint at `lbr_umi_camera`. | as `hardware` |
 | `controllers` / `interfaces` | List controllers / hardware interfaces. | no |
-| `session` | Controller states, joint positions, EE pose, pre-torque gate. | no |
-| `session --home` | **MOVES THE ARM** to the home configuration. | **yes** |
-| `session --switch <name>` | Safe switch, holding the FRI passthrough active. | no |
-| `position-source status` | What the passthrough writes into FRI's position field: its parameters, its state, the running mode. | no |
-| `position-source set <measured\|lagged\|ik_target> [--param name=value ...]` | At REST only: sets the mode for the next arm, reads it back. [`docs/controllers.md`](docs/controllers.md#what-the-passthrough-writes-position_source) | no, but changes what holds the arm once armed |
+| `session` | `scripts/crisp_session.py` with DDS on loopback: controller states, joints, end-effector pose. | no |
+
+`scripts/set_ros_env.sh` sets the environment of every task: CycloneDDS, and `ROS_DOMAIN_ID` 42 unless it
+is set already. Against the hardware stack run the session as `pixi run -e jazzy python
+scripts/crisp_session.py`, on the shell's domain and network; its options:
+
+| Option | What it does | Moves the arm? |
+| --- | --- | --- |
+| (none) | Controllers, REST or ARMED, joints against the home, end-effector position. | no |
+| `--switch cartesian_impedance_controller` | REST to ARMED, one strict switch. | no, but crisp's Cartesian impedance takes the arm |
+| `--switch joint_impedance_controller` | ARMED to REST, one strict switch. | no, but crisp's joint impedance takes the arm |
+| `--home [--home-file F] [--speed DEG_S]` | **MOVES THE ARM** to the home joints at REST. | **yes** |
 
 ## Bringing up the real robot
 
 Work through these in order. Each links to the detail.
 
-**1. Match the FRI version.** The client SDK must exactly match the FRI version in
-Sunrise.OS. This workspace defaults to 1.17 and adds a manifest for it, since
-LBR-Stack does not ship one on Jazzy.
+**1. Match the FRI version.** The client SDK must exactly match the FRI version in Sunrise.OS. This
+workspace defaults to 1.17 and adds a manifest for it, since LBR-Stack does not ship one on Jazzy.
 → [`docs/fri_version.md`](docs/fri_version.md)
 
 **2. Build.**
@@ -61,122 +83,101 @@ LBR-Stack does not ship one on Jazzy.
 FRI_CLIENT_VERSION=1.17 pixi run -e jazzy setup
 ```
 
-**3. Set up the network.** Nothing here configures it for you. Find your cabinet's
-address on the smartPAD, put the workstation on the same subnet on the interface
-cabled to X66, and give the cabinet no gateway. The cabinet does not answer `ping`,
-so ARP is the reachability test.
+**3. Set up the network.** Put the workstation on the cabinet's X66 subnet with the address
+`172.31.1.148`, and give the cabinet no gateway. The cabinet does not answer `ping`, so ARP is the
+reachability test.
 → [`docs/sunrise_setup.md`](docs/sunrise_setup.md#network-layout)
 
-**4. Install `LBRServer` on the cabinet.** Windows-side, through Sunrise.Workbench,
-including two places where LBR-Stack's upstream guide does not apply as written.
-→ [`docs/sunrise_setup.md`](docs/sunrise_setup.md)
+**4. Install `FRITorqueOnly` on the cabinet,** by a sync of applications from Sunrise.Workbench, with the
+`FTSensor` tool's load data determined for the tool as mounted.
+→ [`docs/sunrise_setup.md`](docs/sunrise_setup.md#procedure)
 
-**5. Clear the commissioning gate.** Position referencing, safety configuration,
-operating mode, tool and load data. Do not start FRI until every item passes.
-→ [`docs/commissioning_protocol.md`](docs/commissioning_protocol.md#gate-before-fri)
+**5. Clear the list before FRI starts.** Position referencing, safety configuration, operating mode, tool
+and load data.
+→ [`docs/commissioning_protocol.md`](docs/commissioning_protocol.md#before-fri-starts)
 
-**6. Start in zero-overlay mode.** With `LBRServer` waiting for the client:
+**6. Start the stack.** Start `FRITorqueOnly` on the smartPAD, unless it still runs, and the stack on the
+PC, in a tmux session so that it outlives the shell:
 
 ```bash
 pixi run -e jazzy hardware
-pixi run -e jazzy session      # verify before doing anything else
+pixi run -e jazzy python scripts/crisp_session.py   # second shell: verify before anything else
 ```
 
-Stop if positions are not finite, the FRI session is not `COMMANDING_ACTIVE`, the
-model is not `iiwa14`, or the load-data check fails.
+Either may come first: the application waits for the client, and the stack waits up to 600 s for the
+application. The stack comes up at REST: the broadcasters, the passthrough and `joint_impedance_controller`
+are activated together, `cartesian_impedance_controller` is loaded inactive. Stop if positions are not
+finite, the FRI session is not `COMMANDING_ACTIVE`, or the external torque check fails. The driver checks
+the estimated external torque once, when FRI starts commanding, against 2 Nm
+(`config/lbr_system_config.yaml`): a tool passes only with its load declared in Sunrise. Declare the load;
+do not raise the limit.
 
 **7. Move to home.** In T1, enabling switch held, workspace clear:
 
 ```bash
-pixi run -e jazzy session --home
+pixi run -e jazzy python scripts/crisp_session.py --home
+pixi run -e jazzy python scripts/crisp_session.py --home --home-file F   # a home from capture_home.py
 ```
 
-Commands positions, not torques, and returns the position command to the passthrough
-even if the goal aborts.
-→ [`docs/commissioning_protocol.md`](docs/commissioning_protocol.md#moving-to-the-home-configuration)
+From ARMED it goes to REST first. It ramps crisp's joint target, `/lbr/target_joint`, from the measured
+joints to the home at no more than 10 deg/s per joint, then waits until every joint is within 1 deg or 5 s
+pass, and prints the final error.
+→ [`docs/controllers.md`](docs/controllers.md#homing)
 
-**8. Activate a torque controller.**
+**8. Arm, and go back to REST.**
 
 ```bash
-pixi run -e jazzy session --switch cartesian_impedance_controller
-pixi run -e jazzy session --switch zero_effort_controller
+pixi run -e jazzy python scripts/crisp_session.py --switch cartesian_impedance_controller
+pixi run -e jazzy python scripts/crisp_session.py --switch joint_impedance_controller
 ```
 
-Never deactivate a CRISP torque controller without activating `zero_effort_controller`
-in the same strict switch — FRI keeps its last complete command, so an unclaimed
-effort interface is not a stop.
+Each is one strict switch. Never deactivate a crisp torque controller without activating the other in the
+same switch: with the joint stiffness at 0, nothing holds the arm without one.
 → [`docs/controllers.md`](docs/controllers.md)
+
+Releasing the enabling switch ends the FRI session and every controller on it. The stack is then started
+again from step 6.
 
 ## How it fits together
 
-CRISP claims `effort` command interfaces. FRI's torque mode needs positions *and*
-torque overlays every cycle:
+CRISP claims the `effort` command interfaces. FRI's torque mode needs positions *and* torque overlays
+every cycle:
 
 ```text
-measured positions -> FRIPositionPassthrough -> joint position commands
-CRISP controller   -> effort interfaces      -> torque overlays
-                                          OR
-ZeroEffort         -> effort interfaces      -> zero overlays
+crisp's /lbr/target_pose -> FRIPositionPassthrough (IK, held near q) -> joint position commands
+joint_impedance_controller      (REST)  -> effort interfaces -> torque overlays
+cartesian_impedance_controller  (ARMED) -> effort interfaces -> torque overlays
 ```
 
-Exactly one of `ZeroEffort` and a CRISP controller owns the effort interfaces at a
-time; the position passthrough stays active for both.
-→ [`docs/controllers.md`](docs/controllers.md)
+At REST nothing publishes `/lbr/target_pose`, and the passthrough writes the measured position.
+→ [`docs/controllers.md`](docs/controllers.md), [`docs/position_source.md`](docs/position_source.md)
 
 ## Documentation
 
 | Document | Covers |
 | --- | --- |
 | [`fri_version.md`](docs/fri_version.md) | Choosing and pinning the FRI client SDK version |
-| [`sunrise_setup.md`](docs/sunrise_setup.md) | Windows-side `LBRServer` install, network requirements, X66 reachability debugging |
-| [`commissioning_protocol.md`](docs/commissioning_protocol.md) | Startup procedure, position referencing, operating modes and safety configuration, the pre-FRI gate, recorded failure modes |
-| [`controllers.md`](docs/controllers.md) | Controller architecture, safe switching, the CRISP Python client |
-| [`position_source.md`](docs/position_source.md) | What the FRI position field carries under the torque overlay (`measured`, `lagged`, `ik_target`), and the cell test |
+| [`sunrise_setup.md`](docs/sunrise_setup.md) | Installing `FRITorqueOnly`, the tool load, network requirements, X66 reachability debugging |
+| [`commissioning_protocol.md`](docs/commissioning_protocol.md) | Position referencing, operating modes and safety configuration, the list before FRI starts, recorded failure modes |
+| [`controllers.md`](docs/controllers.md) | The controllers, REST and ARMED, switching, homing, the CRISP Python client |
+| [`position_source.md`](docs/position_source.md) | What the passthrough writes into the FRI position field: its parameters, law and state |
 | [`remote_access.md`](docs/remote_access.md) | Running the bringup over SSH |
+
+## The UMI
+
+With the UMI bolted to the flange, `pixi run -e jazzy hardware-umi` launches the same stack with
+`iris_robots_description`'s `iiwa14_umi.urdf.xacro` (pinned in `scripts/import_sources.sh`) and
+`config/controllers_umi.yaml` on top of `config/controllers.yaml`:
+
+- `/lbr/current_pose`, `/lbr/current_twist` and `/lbr/target_pose` are of the wrist camera,
+  `lbr_umi_camera`, not of the flange, and the passthrough's IK solves for that frame. Nothing that speaks
+  `lbr_link_ee` may command `/lbr/target_pose` then: it would put the camera where it meant the flange,
+  about 90 mm and 25 deg away.
+- The wrench is estimated at `lbr_umi_tweezer_tip`, and its force thresholds are zero.
+- The Cartesian gains are those of `controllers_umi.yaml`, and `limit_error` is off.
+
+The camera frame is the CAD value of the description, not a hand-eye measurement.
 
 ## License
 
 Apache-2.0. See [`LICENSE`](LICENSE).
-
-## The UMI, and driving the camera
-
-With the UMI bolted to the flange, `pixi run -e jazzy hardware-umi` launches the same stack with
-`iris_robots_description`'s `iiwa14_umi.urdf.xacro` (pinned in `scripts/import_sources.sh`;
-tweezer jaws, mount clock 135 deg) and `config/controllers_umi.yaml` on top, which moves
-`pose_broadcaster`, `twist_broadcaster` and `cartesian_impedance_controller` to
-`lbr_umi_camera`. `/lbr/current_pose` is then the camera pose, and `/lbr/target_pose` is a
-camera target — the frame a hand-held-trained policy acts in.
-
-**Nothing that speaks `lbr_link_ee` may run against it**: iiwa-next's excitation player,
-`haply_teleop_bridge.py`, `crisp_session.py`'s pose readout. They would put the camera where
-they meant the flange — ~90 mm and 25 deg away. Excitation and teleop stay on `hardware`.
-
-```bash
-pixi run -e jazzy hardware-umi
-pixi run -e jazzy python scripts/camera_gizmo.py     # prints a LAN link per address
-```
-
-`camera_gizmo.py` serves a viser page with the arm, the measured camera (with a frustum along
-its optical axis) and a transform gizmo on it. **arm** raises the Cartesian controller from
-rest in one STRICT switch, **engaged** starts publishing, and dragging the gizmo — or the
-camera-axis nudge buttons — moves the camera. The target walks at the speed sliders (0.05 m/s,
-15 deg/s to start), stays within 30 mm / 10 deg of the measured pose, and inside a box around
-the camera's home position. It refuses a stack whose `robot_description` has no camera frame
-or whose controllers are on another frame, and disengages if `/lbr/current_pose` stops
-agreeing with its own FK of `lbr_umi_camera`. `--dry-run` does everything but publish.
-
-Under **correction**, two client-side fixes for the arm trailing the target, both off by
-default: an integral for the static offset (stiction, and whatever the declared load data gets
-wrong; the UMI must be declared in Sunrise and attached in LBRServer), and a
-velocity lead of (D/K)·v, read off the live controller's gains, for the damping drag while
-moving. Compare them with **gizmo - arm, 2 s**.
-
-`pixi run -e jazzy contact-view` (port 8098) is read-only — it publishes nothing and switches
-no controller, so it runs beside anything. It draws the estimated contact force as an arrow at
-the frame in the wrench's header (`lbr_umi_tweezer_tip`), rotated into `lbr_link_0` by its own
-FK of that frame, with the numbers in base and tip axes, a low-pass, a **zero bias** (base axes,
-as the Haply's force step subtracts it) and a 10 s plot of |F|; and `tau_ext` per joint
-(`/lbr/kuka_external_torque`) as a sphere sized by magnitude and an arrow along the joint axis,
-which shows where along the arm a load is felt when contact is not at the tips. A header frame
-not in the description is refused on the page, and anything older than 0.5 s is greyed.
-

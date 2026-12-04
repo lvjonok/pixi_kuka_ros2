@@ -1,111 +1,78 @@
-"""scripts/kuka_crisp.safe_switch's position_source refusal, against a fake robot: no ROS graph.
-
-Only cartesian_impedance_controller tracks /lbr/target_pose, so no other overlay may run over a
-passthrough that is not in `measured` (docs/position_source.md).
-"""
+"""kuka_crisp's switch between REST and ARMED and its homing ramp. No ROS graph."""
 
 from __future__ import annotations
 
-from types import SimpleNamespace
-
 import kuka_crisp as kc
+import numpy as np
 import pytest
 
 REST = {
-    kc.TRAJECTORY: "active",
-    kc.ZERO_EFFORT: "active",
-    kc.PASSTHROUGH: "inactive",
-    kc.CARTESIAN: "inactive",
-    "joint_impedance_controller": "inactive",
-}
-ARMED = REST | {
-    kc.TRAJECTORY: "inactive",
-    kc.ZERO_EFFORT: "inactive",
     kc.PASSTHROUGH: "active",
-    kc.CARTESIAN: "active",
+    kc.REST: "active",
+    kc.ARMED: "inactive",
+    "joint_state_broadcaster": "active",
 }
+ARMED = REST | {kc.REST: "inactive", kc.ARMED: "active"}
 
 
-class FakeSwitcher:
-    def __init__(self, states):
-        self.states = states
-        self.best_effort: list[str] = []
-
-    def get_controller_list(self):
-        return [SimpleNamespace(name=n, state=s) for n, s in self.states.items()]
-
-    def switch_controller(self, name, controllers_that_should_be_active):
-        self.best_effort.append(name)
-        return True
+def test_a_switch_activates_one_torque_controller_and_deactivates_the_other_at_once():
+    assert kc.switch_request(REST, kc.ARMED) == ([kc.ARMED], [kc.REST])
+    assert kc.switch_request(ARMED, kc.REST) == ([kc.REST], [kc.ARMED])
 
 
-@pytest.fixture
-def cell(monkeypatch):
-    """A robot in ``states``, a passthrough at (parameter, running); records every switch."""
-    strict: list[tuple[list[str], list[str]]] = []
-    monkeypatch.setattr(
-        kc,
-        "strict_switch",
-        lambda robot, activate, deactivate: strict.append((activate, deactivate)),
-    )
-
-    def make(states, parameter, running=None):
-        monkeypatch.setattr(
-            kc,
-            "position_source_modes",
-            lambda robot, armed: (parameter, running if armed else None),
-        )
-        robot = SimpleNamespace(controller_switcher_client=FakeSwitcher(states))
-        return robot, strict
-
-    return make
+def test_the_state_asked_for_needs_no_switch():
+    assert kc.switch_request(REST, kc.REST) == ([], [])
+    assert kc.switch_request(ARMED, kc.ARMED) == ([], [])
 
 
-@pytest.mark.parametrize("mode", ["lagged", "ik_target"])
-def test_rest_to_joint_impedance_is_refused_unless_measured(cell, mode):
-    robot, strict = cell(REST, mode)
-    with pytest.raises(RuntimeError, match=f"position_source is {mode}"):
-        kc.safe_switch(robot, "joint_impedance_controller")
-    assert strict == []
+def test_with_neither_torque_controller_active_the_one_asked_for_comes_in():
+    neither = REST | {kc.REST: "inactive"}
+    assert kc.switch_request(neither, kc.REST) == ([kc.REST], [])
+    assert kc.cell_state(neither).startswith("neither")
 
 
-@pytest.mark.parametrize("mode", ["measured", "lagged", "ik_target"])
-def test_rest_to_cartesian_arms_in_every_mode(cell, mode):
-    robot, strict = cell(REST, mode)
-    assert kc.safe_switch(robot, kc.CARTESIAN) is True
-    assert strict == [([kc.PASSTHROUGH, kc.CARTESIAN], [kc.TRAJECTORY, kc.ZERO_EFFORT])]
+def test_without_the_passthrough_nothing_is_switched():
+    with pytest.raises(RuntimeError, match=kc.PASSTHROUGH):
+        kc.switch_request(REST | {kc.PASSTHROUGH: "inactive"}, kc.ARMED)
 
 
-def test_rest_to_joint_impedance_in_measured_or_on_an_old_build(cell):
-    for parameter in ("measured", None):
-        robot, strict = cell(REST, parameter)
-        assert kc.safe_switch(robot, "joint_impedance_controller") is True
-    assert len(strict) == 2
+def test_only_the_two_torque_controllers_can_be_switched_to():
+    with pytest.raises(ValueError):
+        kc.switch_request(REST, "joint_trajectory_controller")
 
 
-@pytest.mark.parametrize(
-    "parameter, running, needle",
-    [
-        ("ik_target", "ik_target", "position_source is ik_target"),
-        # Set back with a plain `ros2 param set` while armed: the active mode is what counts.
-        ("measured", "ik_target", "running ik_target"),
-        ("measured", None, "unknown mode"),
-    ],
-)
-def test_armed_to_joint_impedance_is_refused_unless_running_measured(
-    cell, parameter, running, needle
-):
-    robot, _ = cell(ARMED, parameter, running)
-    with pytest.raises(RuntimeError, match=needle):
-        kc.safe_switch(robot, "joint_impedance_controller")
-    assert robot.controller_switcher_client.best_effort == []
+def test_the_cell_state_names_rest_and_armed():
+    assert kc.cell_state(REST) == "REST"
+    assert kc.cell_state(ARMED) == "ARMED"
 
 
-def test_armed_switches_that_stay_allowed(cell):
-    robot, strict = cell(ARMED, "measured", "measured")
-    assert kc.safe_switch(robot, "joint_impedance_controller") is True
-    robot, strict = cell(ARMED, "ik_target", "ik_target")
-    assert kc.safe_switch(robot, kc.CARTESIAN) is True
-    # ARMED -> REST always works.
-    assert kc.safe_switch(robot, kc.ZERO_EFFORT) is True
-    assert strict[-1][0] == [kc.TRAJECTORY, kc.ZERO_EFFORT]
+def test_the_ramp_runs_straight_at_the_speed_and_ends_on_the_goal():
+    start = np.deg2rad([0.0, 30.0, 0.0, -75.0, 0.0, 75.0, 0.0])
+    goal = np.deg2rad([10.0, 20.0, -5.0, -90.0, 0.0, 60.0, 30.0])
+    speed = np.deg2rad(10.0)
+    duration = 3.0  # A7 has the farthest to go, 30 deg
+    times = np.arange(0.0, duration + 1.0, 0.02)
+    positions = np.array([kc.ramp(start, goal, speed, t)[0] for t in times])
+
+    steps = np.abs(np.diff(positions, axis=0)) / 0.02
+    assert steps.max() <= speed + 1e-9
+    assert np.allclose(kc.ramp(start, goal, speed, 0.0)[0], start)
+    assert np.allclose(kc.ramp(start, goal, speed, duration / 2)[0], (start + goal) / 2)
+    for t in (duration, duration + 0.5):
+        position, velocity = kc.ramp(start, goal, speed, t)
+        assert np.array_equal(position, goal)
+        assert not velocity.any()
+    _, velocity = kc.ramp(start, goal, speed, 1.0)
+    assert np.allclose(velocity, (goal - start) / duration)
+
+
+def test_a_home_where_the_arm_stands_is_reached_at_once():
+    q = np.deg2rad(kc.HOME_DEGREES)
+    position, velocity = kc.ramp(q, q, np.deg2rad(10.0), 0.0)
+    assert np.array_equal(position, q)
+    assert not velocity.any()
+
+
+def test_a_home_past_a_joint_limit_is_refused():
+    with pytest.raises(ValueError, match="lbr_A4"):
+        kc.check_within_limits([0.0, 30.0, 0.0, -125.0, 0.0, 75.0, 0.0])

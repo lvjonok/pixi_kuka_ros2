@@ -15,7 +15,7 @@ once per gains file, and scores each run against the same numbers:
 Why a lag exists at all: crisp damps against MEASURED velocity with the target's velocity
 taken as zero, so a target moving at v holds a steady-state error of (D/K) v behind it -- 65 ms
 at k_pos 1300 / d_pos 84. A gains file may set `replay: {lead: true}` to send each target
-(D/K) v ahead of itself (camera_gizmo.py's lead), which cancels that at constant speed, and
+(D/K) v ahead of itself, which cancels that at constant speed, and
 `replay: {max_error_m: 0.04}` to hold the target within that of the arm (crisp's
 max_ee_tracking_error, which a replay otherwise bypasses).
 
@@ -27,7 +27,7 @@ updating its previous position (command_guard.cpp), so every later sample fails 
 
     # 1. record, while the operator teleoperates (lerobot_pickplace `make teleop-arm`):
     pixi run -e jazzy python scripts/track_tune.py record ~/data/track/rec1.jsonl
-    # 2. arm the cell (lerobot_pickplace scripts/kuka_cell.py arm), then:
+    # 2. arm the cell (crisp_session.py --switch cartesian_impedance_controller), then:
     pixi run -e jazzy python scripts/track_tune.py replay ~/data/track/rec1.jsonl \
         --gains g/baseline.yaml g/try1.yaml --restore g/baseline.yaml --out ~/data/track/sweep1
 
@@ -609,7 +609,9 @@ def replay(args: argparse.Namespace) -> int:
     time.sleep(0.5)
     active = cell.active_controllers()
     if CARTESIAN not in active:
-        raise SystemExit(f"{CARTESIAN} is not active: arm the cell first (kuka_cell.py arm)")
+        raise SystemExit(
+            f"{CARTESIAN} is not active: arm the cell first (crisp_session.py --switch {CARTESIAN})"
+        )
     if cell.count_publishers(TARGET_TOPIC) > 1:
         raise SystemExit("another node publishes on /lbr/target_pose; close it first")
     vlim = cell.velocity_limits()
