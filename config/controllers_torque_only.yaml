@@ -1,6 +1,7 @@
 # Overlay on controllers.yaml for launch `sunrise_app:=FRITorqueOnly`. Sunrise's joint spring is
 # zero there, so the nullspace term alone holds the posture: 100/100/75/75/40/25/15 Nm/rad and
-# 40/40/30/30/16/10/6 Nm s/rad, as joint_impedance_controller at REST.
+# 40/40/30/30/16/10/6 Nm s/rad, as joint_impedance_controller at REST. The passthrough starts in
+# ik_target: with no spring, its position only steers Sunrise's friction compensation.
 /**/cartesian_impedance_controller:
   ros__parameters:
     nullspace:
@@ -15,3 +16,7 @@
         lbr_A5.value: 8.0
         lbr_A6.value: 5.0
         lbr_A7.value: 3.0
+
+/**/fri_position_passthrough_controller:
+  ros__parameters:
+    position_source: ik_target

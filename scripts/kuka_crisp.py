@@ -102,7 +102,7 @@ def make_kuka_robot(namespace: str = "lbr", **kwargs) -> Robot:
 def safe_switch(robot: Robot, controller_name: str) -> bool | None:
     """Switch controllers without ever leaving the arm unheld.
 
-    Two resting pairs exist, and a switch between them is ONE strict switch:
+    Three layouts exist; a switch between REST and ARMED is ONE strict switch:
 
     * REST: joint_trajectory_controller + zero_effort_controller. The trajectory controller
       holds a FIXED position setpoint, so Sunrise's 200 Nm/rad joint impedance carries the
@@ -114,6 +114,9 @@ def safe_switch(robot: Robot, controller_name: str) -> bool | None:
       modes are for cartesian_impedance_controller only (``ik_target`` pulls toward the IK of
       /lbr/target_pose, which no other overlay tracks), so any other overlay is refused unless
       the passthrough is in ``measured``.
+    * REST under FRITorqueOnly (launch ``sunrise_app:=FRITorqueOnly``, no
+      joint_trajectory_controller loaded): passthrough + joint_impedance_controller, in any
+      position_source. Sunrise's spring is zero there, so every overlay may run in any mode.
 
     passthrough + zero_effort -- the old resting state -- holds NOTHING: Sunrise's spring is
     centred on where the arm already is. The bare arm sagged in it (17 Sep 2026); with the UMI
@@ -122,6 +125,7 @@ def safe_switch(robot: Robot, controller_name: str) -> bool | None:
     """
     controllers = robot.controller_switcher_client.get_controller_list()
     active = {c.name for c in controllers if c.state == "active"}
+    sunrise_spring = TRAJECTORY in {c.name for c in controllers}
 
     if TRAJECTORY in active:
         if controller_name in TORQUE_CONTROLLERS:
@@ -160,7 +164,8 @@ def safe_switch(robot: Robot, controller_name: str) -> bool | None:
 
     # ARMED -> another overlay: crisp_py's BEST_EFFORT switch keeps the passthrough active in the
     # mode it was activated with.
-    check_position_source(robot, controller_name, armed=True)
+    if sunrise_spring:
+        check_position_source(robot, controller_name, armed=True)
     return robot.controller_switcher_client.switch_controller(
         controller_name,
         controllers_that_should_be_active=HOLD_ACTIVE,
