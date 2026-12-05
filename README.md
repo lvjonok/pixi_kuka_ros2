@@ -13,20 +13,19 @@ only steers KUKA's friction compensation. `fri_position_passthrough_controller` 
 crisp's Cartesian target, held within a small gap of the measured position, or the measured position when
 there is no fresh target.
 
-The stack is in one of three states. The passthrough is active in all of them.
+The stack is in one of two states. The passthrough is active in both.
 
 | State | Active | What holds the arm |
 | --- | --- | --- |
 | REST | `fri_position_passthrough_controller`, `joint_trajectory_controller` | a joint PD on the effort interfaces, 100/100/75/75/40/25/15 Nm/rad, on the trajectory controller's setpoint |
 | ARMED | `fri_position_passthrough_controller`, `cartesian_impedance_controller` | crisp's Cartesian impedance on `/lbr/target_pose`, with the same joint impedance in its nullspace |
-| GUIDED | `fri_position_passthrough_controller`, `free_drive_controller` | nothing: no stiffness, a little damping and the joint limit repulsion. The operator moves it by hand |
 
 It comes up at REST. At REST the trajectory controller holds the position it measured when it was
 activated, and the arm moves only on a `FollowJointTrajectory` goal. A switch is one strict switch that activates one torque controller and deactivates the
-other in the same call, so there is no moment with neither. ARMED and GUIDED are switched to and from
-REST only. When the update of `cartesian_impedance_controller` or `free_drive_controller` fails, the
-controller manager deactivates it and activates `joint_trajectory_controller` in the same control cycle
-(`fallback_controllers` in `config/controllers.yaml`): ARMED or GUIDED ends at REST.
+other in the same call, so there is no moment with neither. When the update of
+`cartesian_impedance_controller` fails, the controller manager deactivates it and activates
+`joint_trajectory_controller` in the same control cycle (`fallback_controllers` in
+`config/controllers.yaml`): ARMED ends at REST.
 
 > Every step that moves the arm belongs in T1 with the enabling switch held.
 
@@ -51,7 +50,7 @@ All run as `pixi run -e jazzy <task>`. Arbitrary commands work too, for example
 | `setup` | Import sources and build. Idempotent. | no |
 | `sources` / `build` | The two halves of `setup`. | no |
 | `test-controllers` | Rebuild this package with tests on and run its gtests (the passthrough's law). Run `build` first. | no |
-| `test-scripts` | pytest of `scripts/kuka_crisp.py`'s switch and homing goal, no ROS graph. | no |
+| `test-scripts` | pytest of `scripts/kuka_crisp.py`'s switch, free drive's parameters and homing goal, no ROS graph. | no |
 | `mock` | Mock hardware bringup, no cabinet required. | no |
 | `mock-loopback` | As `mock`, DDS pinned to loopback for single-host use. | no |
 | `mock-umi` | Mock bringup with the UMI, on loopback. | no |
@@ -66,10 +65,10 @@ scripts/crisp_session.py`, on the shell's domain and network; its options:
 
 | Option | What it does | Moves the arm? |
 | --- | --- | --- |
-| (none) | Controllers, REST, ARMED or GUIDED, joints against the home, end-effector position. | no |
+| (none) | Controllers, REST, ARMED or ARMED in free drive, joints against the home, end-effector position. | no |
 | `--switch cartesian_impedance_controller` | REST to ARMED, one strict switch. | no, but crisp's Cartesian impedance takes the arm |
-| `--switch free_drive_controller` | REST to GUIDED, one strict switch. | no, but nothing holds the arm then: a hand guides it |
-| `--switch joint_trajectory_controller` | ARMED or GUIDED to REST, one strict switch. | no, but the trajectory controller takes the arm where it stands |
+| `--free-drive` | From REST: `config/free_drive.yaml` on `cartesian_impedance_controller`, then the switch to ARMED. | no, but nothing holds the arm then: a hand moves it |
+| `--switch joint_trajectory_controller` | ARMED to REST, one strict switch, then `controllers.yaml`'s values for the keys of `free_drive.yaml`. | no, but the trajectory controller takes the arm where it stands |
 | `--home [--home-file F] [--speed DEG_S]` | **MOVES THE ARM** to the home joints at REST. | **yes** |
 
 ## Bringing up the real robot
@@ -109,11 +108,11 @@ pixi run -e jazzy python scripts/crisp_session.py   # second shell: verify befor
 
 Either may come first: the application waits for the client, and the stack waits up to 600 s for the
 application. The stack comes up at REST: the broadcasters, the passthrough and `joint_trajectory_controller`
-are activated together, `cartesian_impedance_controller` and `free_drive_controller` are loaded
-inactive. Stop if positions are not finite, the FRI session is not `COMMANDING_ACTIVE`, or the external
-torque check fails. The driver checks the estimated external torque once, when FRI starts commanding,
-against 2 Nm (`config/lbr_system_config.yaml`): a tool passes only with its load declared in Sunrise.
-Declare the load; do not raise the limit.
+are activated together, `cartesian_impedance_controller` is loaded inactive. Stop if positions are not
+finite, the FRI session is not `COMMANDING_ACTIVE`, or the external torque check fails. The driver checks
+the estimated external torque once, when FRI starts commanding, against 2 Nm
+(`config/lbr_system_config.yaml`): a tool passes only with its load declared in Sunrise. Declare the load;
+do not raise the limit.
 
 **7. Move to home.** In T1, enabling switch held, workspace clear:
 
@@ -122,9 +121,9 @@ pixi run -e jazzy python scripts/crisp_session.py --home
 pixi run -e jazzy python scripts/crisp_session.py --home --home-file F   # a home from capture_home.py
 ```
 
-From ARMED or GUIDED it goes to REST first. It sends `joint_trajectory_controller` one point at the
-home, timed so that no joint moves faster than 10 deg/s, waits for the result, and prints the final error
-per joint; an error above 1 deg is reported.
+From ARMED it goes to REST first. It sends `joint_trajectory_controller` one point at the home, timed so
+that no joint moves faster than 10 deg/s, waits for the result, and prints the final error per joint; an
+error above 1 deg is reported.
 → [`docs/controllers.md`](docs/controllers.md#homing)
 
 **8. Arm, and go back to REST.**
@@ -141,21 +140,21 @@ same switch: with the joint stiffness at 0, nothing holds the arm without one.
 Releasing the enabling switch ends the FRI session and every controller on it. The stack is then started
 again from step 6.
 
-**9. Guide the arm by hand,** for kinesthetic recording or a hand-eye capture. First, with the glove
-mounted, determine its load on the `FTSensor` tool in Sunrise: at GUIDED nothing else holds the arm, and
-a load error is a drift ([`docs/sunrise_setup.md`](docs/sunrise_setup.md#the-tool-load)). In T1,
+**9. Move the arm by hand,** for kinesthetic recording or a hand-eye capture. First, with the glove
+mounted, determine its load on the `FTSensor` tool in Sunrise: in free drive nothing else holds the arm,
+and a load error is a drift ([`docs/sunrise_setup.md`](docs/sunrise_setup.md#the-tool-load)). In T1,
 enabling switch held, workspace clear, from REST:
 
 ```bash
-pixi run -e jazzy python scripts/crisp_session.py --switch free_drive_controller         # GUIDED
+pixi run -e jazzy python scripts/crisp_session.py --free-drive                            # free drive
 pixi run -e jazzy python scripts/handeye_capture.py --out DIR                             # board views
 pixi run -e jazzy python scripts/crisp_session.py --switch joint_trajectory_controller   # REST
 ```
 
-`scripts/handeye_capture.py` refuses unless the cell is at GUIDED and moves nothing. Per view the
-operator guides the arm and presses Enter; once the joints are still it saves the sharpest of three
+`scripts/handeye_capture.py` refuses unless the cell is in free drive and moves nothing. Per view the
+operator moves the arm and presses Enter; once the joints are still it saves the sharpest of three
 frames of `/yubi_glove/image/compressed` with the joints, for deploy's `robot/scripts/handeye.py solve`.
-→ [`docs/controllers.md`](docs/controllers.md#rest-armed-and-guided)
+→ [`docs/controllers.md`](docs/controllers.md#free-drive)
 
 ## How it fits together
 
@@ -166,10 +165,9 @@ torque overlays every cycle:
 crisp's /lbr/target_pose -> FRIPositionPassthrough (IK, held near q) -> joint position commands
 joint_trajectory_controller     (REST)  -> effort interfaces -> torque overlays
 cartesian_impedance_controller  (ARMED) -> effort interfaces -> torque overlays
-free_drive_controller          (GUIDED) -> effort interfaces -> torque overlays
 ```
 
-At REST and GUIDED nothing publishes `/lbr/target_pose`, and the passthrough writes the measured position.
+At REST nothing publishes `/lbr/target_pose`, and the passthrough writes the measured position.
 → [`docs/controllers.md`](docs/controllers.md), [`docs/position_source.md`](docs/position_source.md)
 
 ## Documentation
@@ -179,7 +177,7 @@ At REST and GUIDED nothing publishes `/lbr/target_pose`, and the passthrough wri
 | [`fri_version.md`](docs/fri_version.md) | Choosing and pinning the FRI client SDK version |
 | [`sunrise_setup.md`](docs/sunrise_setup.md) | Installing `FRITorqueOnly`, the tool load, network requirements, X66 reachability debugging |
 | [`commissioning_protocol.md`](docs/commissioning_protocol.md) | Position referencing, operating modes and safety configuration, the list before FRI starts, recorded failure modes |
-| [`controllers.md`](docs/controllers.md) | The controllers, REST, ARMED and GUIDED, switching, homing, the CRISP Python client |
+| [`controllers.md`](docs/controllers.md) | The controllers, REST and ARMED, switching, homing, the CRISP Python client |
 | [`position_source.md`](docs/position_source.md) | What the passthrough writes into the FRI position field: its parameters, law and state |
 | [`remote_access.md`](docs/remote_access.md) | Running the bringup over SSH |
 

@@ -59,10 +59,9 @@ import numpy as np
 import pinocchio as pin
 import rclpy
 import rclpy.signals
-import yaml
 from controller_manager_msgs.srv import ListControllers
 from geometry_msgs.msg import PoseStamped, TwistStamped, WrenchStamped
-from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
+from kuka_crisp import load_gains, parameters_request
 from rcl_interfaces.srv import GetParameters, SetParameters
 from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
 from rclpy.node import Node
@@ -205,14 +204,9 @@ class Cell(Node):
 
     def set_gains(self, gains: dict[str, float]) -> None:
         client = self.create_client(SetParameters, f"{NS}/{CARTESIAN}/set_parameters")
-        params = [
-            Parameter(
-                name=name,
-                value=ParameterValue(type=ParameterType.PARAMETER_DOUBLE, double_value=float(v)),
-            )
-            for name, v in gains.items()
-        ]
-        result = self.call(client, SetParameters.Request(parameters=params))
+        request = parameters_request(gains)
+        result = self.call(client, request)
+        params = request.parameters
         refused = [(p.name, r.reason) for p, r in zip(params, result.results) if not r.successful]
         if refused:
             raise SystemExit(f"{CARTESIAN} refused {refused}")
@@ -336,25 +330,6 @@ def steps(args: argparse.Namespace) -> int:
 
 
 # -- replay --------------------------------------------------------------------------------
-
-
-def _flatten(tree: dict[str, Any], prefix: str = "") -> dict[str, float]:
-    out: dict[str, float] = {}
-    for k, v in tree.items():
-        name = f"{prefix}{k}"
-        if isinstance(v, dict):
-            out |= _flatten(v, name + ".")
-        else:
-            out[name] = float(v)
-    return out
-
-
-def load_gains(path: Path) -> tuple[dict[str, float], dict[str, Any]]:
-    """``(parameters, replay options)`` from a ros2-param-load file for the controller."""
-    doc = yaml.safe_load(Path(path).expanduser().read_text())
-    (node,) = doc.values()
-    options = node.get("replay", {}) or {}
-    return _flatten(node["ros__parameters"]), options
 
 
 class Abort(Exception):

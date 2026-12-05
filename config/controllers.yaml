@@ -1,7 +1,6 @@
 # FRI's torque command is a joint position plus a torque overlay. The torque controllers claim the
 # effort interfaces; fri_position_passthrough_controller writes the position and stays active.
-# REST: joint_trajectory_controller. ARMED: cartesian_impedance_controller. GUIDED:
-# free_drive_controller.
+# REST: joint_trajectory_controller. ARMED: cartesian_impedance_controller.
 /**/controller_manager:
   ros__parameters:
     update_rate: 500
@@ -34,10 +33,6 @@
     # ros2_control reads fallback_controllers beside type: when the update of this controller
     # fails, it is deactivated and joint_trajectory_controller activated in the same cycle.
     cartesian_impedance_controller:
-      type: crisp_controllers/CartesianController
-      fallback_controllers: [joint_trajectory_controller]
-
-    free_drive_controller:
       type: crisp_controllers/CartesianController
       fallback_controllers: [joint_trajectory_controller]
 
@@ -195,84 +190,6 @@
 
     # The controller publishes nothing itself: its terms are read from
     # /lbr/controller_manager/introspection_data. crisp reads this parameter in on_configure only.
-    enable_introspection: true
-
-# The arm moved by hand: no stiffness, a little damping, and the joint limit repulsion. Sunrise
-# compensates gravity of the arm and of the declared tool load; any load error is felt as a drift.
-/**/free_drive_controller:
-  ros__parameters:
-    joints:
-      - lbr_A1
-      - lbr_A2
-      - lbr_A3
-      - lbr_A4
-      - lbr_A5
-      - lbr_A6
-      - lbr_A7
-    end_effector_frame: lbr_link_ee
-    base_frame: lbr_link_0
-
-    filter:
-      target_pose: 0.9
-      q: 0.2
-      dq: 0.2
-      q_ref: 0.2
-      output_torque: 0.2
-
-    # crisp uses a damping above 0 as it is; for 0 or below it takes 2 sqrt(k), here 0.
-    task:
-      k_pos_x: 0.0
-      k_pos_y: 0.0
-      k_pos_z: 0.0
-      k_rot_x: 0.0
-      k_rot_y: 0.0
-      k_rot_z: 0.0
-      d_pos_x: 10.0
-      d_pos_y: 10.0
-      d_pos_z: 10.0
-      d_rot_x: 1.0
-      d_rot_y: 1.0
-      d_rot_z: 1.0
-      error_clip:
-        x: 0.03
-        y: 0.03
-        z: 0.03
-        rx: 0.1
-        ry: 0.1
-        rz: 0.1
-
-    # Damping x weights = 4, 4, 3, 3, 1.6, 1, 0.6 Nm s/rad on the elbow's self-motion, which the
-    # task damping does not reach.
-    nullspace:
-      stiffness: 0.0
-      damping: 0.2
-      max_tau: 40.0
-      weights:
-        lbr_A1.value: 20.0
-        lbr_A2.value: 20.0
-        lbr_A3.value: 15.0
-        lbr_A4.value: 15.0
-        lbr_A5.value: 8.0
-        lbr_A6.value: 5.0
-        lbr_A7.value: 3.0
-
-    joint_limit_repulsion:
-      enabled: true
-      safe_range: 0.25
-      max_torque: 22.0
-
-    # crisp clamps task.k_* and /lbr/target_stiffness to these: a stiffness on that topic stays 0.
-    variable_max_stiffness:
-      translational: 0.0
-      rotational: 0.0
-
-    max_delta_tau: 2.0
-    limit_error: true
-    limit_torques: true
-    use_friction: false
-    use_coriolis_compensation: false
-    use_gravity_compensation: false
-    use_local_jacobian: true
     enable_introspection: true
 
 # A joint PD on the effort interfaces: tau = p (q_desired - q) + d (dq_desired - dq). On

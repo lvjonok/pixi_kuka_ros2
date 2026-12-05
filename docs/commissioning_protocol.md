@@ -291,8 +291,7 @@ What holds for this stack in every operating mode.
   `safe_stop` command guard, are software on a general-purpose Linux box speaking UDP.
   They are useful. They are not safety-rated and must never be credited as a mitigation
   in the risk assessment. The same holds for the controller manager's return to REST when the
-  update of `cartesian_impedance_controller` or `free_drive_controller` fails
-  ([`controllers.md`](controllers.md#rest-armed-and-guided)).
+  update of `cartesian_impedance_controller` fails ([`controllers.md`](controllers.md#rest-and-armed)).
 - **Sunrise's joint stiffness and damping are 0.** `FRITorqueOnly` leaves the arm held only by
   the torque controllers' commands, at REST too ([`sunrise_setup.md`](sunrise_setup.md#joint-stiffness-and-damping-zero)).
   Sunrise compensates gravity of the arm and of the declared load; a wrong declared load is a

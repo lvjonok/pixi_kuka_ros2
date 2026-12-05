@@ -1,16 +1,18 @@
-"""Print the cell's controllers, state, joints and pose; --switch switches, --home moves.
+"""Print the cell's controllers, state, joints and pose; the options switch, --home moves.
 
     python scripts/crisp_session.py                                          # prints only
     python scripts/crisp_session.py --switch cartesian_impedance_controller  # REST -> ARMED
-    python scripts/crisp_session.py --switch free_drive_controller           # REST -> GUIDED
-    python scripts/crisp_session.py --switch joint_trajectory_controller     # back to REST
+    python scripts/crisp_session.py --free-drive                             # REST -> free drive
+    python scripts/crisp_session.py --switch joint_trajectory_controller     # ARMED -> REST
     python scripts/crisp_session.py --home                 # MOVES THE ARM to HOME_DEGREES
     python scripts/crisp_session.py --home --home-file F   # MOVES THE ARM to the joints in F
 
-ARMED and GUIDED are reached only from REST. --home runs in T1 with the enabling switch held. From
-ARMED or GUIDED it goes to REST first, then sends joint_trajectory_controller one point at the home,
-waits for its result, and prints the error left. The arm stays at REST on the home. F is a file of
-scripts/capture_home.py: joint_names and position in radians.
+--free-drive sets config/free_drive.yaml on cartesian_impedance_controller and arms: no stiffness, a
+little damping, the arm moved by hand. Every switch to REST sets controllers.yaml's values back.
+--home runs in T1 with the enabling switch held. From ARMED it goes to REST first, then sends
+joint_trajectory_controller one point at the home, waits for its result, and prints the error left.
+The arm stays at REST on the home. F is a file of scripts/capture_home.py: joint_names and position
+in radians.
 """
 
 from __future__ import annotations
@@ -31,8 +33,9 @@ from kuka_crisp import (
     JOINTS,
     NS,
     REST,
-    cell_state,
     controller_states,
+    free_drive,
+    full_state,
     home,
     safe_switch,
 )
@@ -60,7 +63,7 @@ def show_active(node: Node) -> None:
     for name, state in sorted(states.items()):
         if state == "active":
             print(f"  ACTIVE   {name}")
-    print(f"cell: {cell_state(states)}")
+    print(f"cell: {full_state(node, states)}")
 
 
 def run(node: Node, args: argparse.Namespace, home_degrees: list[float]) -> int:
@@ -68,7 +71,8 @@ def run(node: Node, args: argparse.Namespace, home_degrees: list[float]) -> int:
     print("controllers:")
     for name, state in sorted(states.items()):
         print(f"    {'ACTIVE  ' if state == 'active' else f'{state:<8}'} {name}")
-    print(f"\ncell: {cell_state(states)}")
+    state = full_state(node, states)
+    print(f"\ncell: {state}")
 
     joints = one_message(node, JointState, f"{NS}/joint_states")
     position = dict(zip(joints.name, joints.position))
@@ -84,8 +88,12 @@ def run(node: Node, args: argparse.Namespace, home_degrees: list[float]) -> int:
         print(f"\nswitching to {args.switch} ...")
         safe_switch(node, args.switch)
         show_active(node)
+    if args.free_drive:
+        print("\nfree drive: config/free_drive.yaml, then ARMED ...")
+        free_drive(node)
+        show_active(node)
     if args.home:
-        if cell_state(states) != "REST":
+        if state != "REST":
             print(f"\nswitching to {REST} (REST)")
             safe_switch(node, REST)
         print("\nmoving to home. Keep the enabling switch held.")
@@ -117,12 +125,16 @@ def main() -> int:
     parser.add_argument(
         "--switch",
         metavar="CONTROLLER",
-        help="cartesian_impedance_controller (ARMED), free_drive_controller (GUIDED) or "
-        "joint_trajectory_controller (REST)",
+        help="cartesian_impedance_controller (ARMED) or joint_trajectory_controller (REST)",
+    )
+    parser.add_argument(
+        "--free-drive",
+        action="store_true",
+        help="from REST: config/free_drive.yaml on cartesian_impedance_controller, then ARMED",
     )
     args = parser.parse_args()
-    if args.home and args.switch:
-        parser.error("--home and --switch are separate steps; run them one at a time.")
+    if args.home + bool(args.switch) + args.free_drive > 1:
+        parser.error("--home, --switch and --free-drive are separate steps; run one at a time.")
     if args.speed <= 0.0:
         parser.error("--speed must be above 0.")
 

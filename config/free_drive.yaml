@@ -1,0 +1,22 @@
+# Free drive: cartesian_impedance_controller's parameters that differ from controllers.yaml.
+/**/cartesian_impedance_controller:
+  ros__parameters:
+    task:
+      k_pos_x: 0.0
+      k_pos_y: 0.0
+      k_pos_z: 0.0
+      k_rot_x: 0.0
+      k_rot_y: 0.0
+      k_rot_z: 0.0
+      d_pos_x: 10.0
+      d_pos_y: 10.0
+      d_pos_z: 10.0
+      d_rot_x: 1.0
+      d_rot_y: 1.0
+      d_rot_z: 1.0
+    nullspace:
+      stiffness: 0.0
+      damping: 0.2
+    variable_max_stiffness:
+      translational: 0.0
+      rotational: 0.0

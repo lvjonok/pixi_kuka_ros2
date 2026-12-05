@@ -1,20 +1,28 @@
-"""This cell from Python: its controllers, the switch between REST, ARMED and GUIDED, and homing.
+"""This cell from Python: its controllers, the switch between REST and ARMED, free drive, homing.
 
 REST is fri_position_passthrough_controller with joint_trajectory_controller, ARMED the passthrough
-with cartesian_impedance_controller, GUIDED the passthrough with free_drive_controller. The
-passthrough is always active: FRI takes a position every cycle. Sunrise's joint stiffness is zero,
-so one torque controller holds the arm at every moment, and a switch activates one and deactivates
-the other in one STRICT request. ARMED and GUIDED are switched only to and from REST.
+with cartesian_impedance_controller. The passthrough is always active: FRI takes a position every
+cycle. Sunrise's joint stiffness is zero, so one of the two torque controllers holds the arm at
+every moment, and a switch activates one and deactivates the other in one STRICT request.
+
+Free drive is ARMED with config/free_drive.yaml's parameters on cartesian_impedance_controller.
+They are set at REST before arming, and every switch to REST sets controllers.yaml's values back
+for the same keys.
 """
 
 from __future__ import annotations
 
 import time
+from pathlib import Path
+from typing import Any
 
 import numpy as np
 import rclpy
+import yaml
 from control_msgs.action import FollowJointTrajectory
 from controller_manager_msgs.srv import ListControllers, SwitchController
+from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
+from rcl_interfaces.srv import GetParameters, SetParameters
 from rclpy.action import ActionClient
 from rclpy.duration import Duration
 from rclpy.node import Node
@@ -28,8 +36,11 @@ JOINTS = [f"lbr_A{i}" for i in range(1, 8)]
 PASSTHROUGH = "fri_position_passthrough_controller"
 REST = "joint_trajectory_controller"
 ARMED = "cartesian_impedance_controller"
-GUIDED = "free_drive_controller"
-STATES = {REST: "REST", ARMED: "ARMED", GUIDED: "GUIDED"}
+FREE_DRIVE = "ARMED, free drive"
+
+CONFIG = Path(__file__).resolve().parent.parent / "config"
+DEFAULT_GAINS = CONFIG / "controllers.yaml"
+FREE_DRIVE_GAINS = CONFIG / "free_drive.yaml"
 
 # Every joint at least 45 deg from its limit; the all-zeros pose is singular.
 HOME_DEGREES = [0.0, 30.0, 0.0, -75.0, 0.0, 75.0, 0.0]
@@ -66,20 +77,20 @@ def controller_states(node: Node) -> dict[str, str]:
 
 
 def cell_state(states: dict[str, str]) -> str:
-    """REST, ARMED, GUIDED, or what is active instead."""
+    """REST, ARMED, or what is active instead."""
     active = {name for name, state in states.items() if state == "active"}
-    owners = [controller for controller in STATES if controller in active]
-    if PASSTHROUGH in active and len(owners) == 1:
-        return STATES[owners[0]]
-    shown = ", ".join(sorted({PASSTHROUGH, *STATES} & active)) or "none of the four"
-    return f"neither REST, ARMED nor GUIDED (active: {shown})"
+    if PASSTHROUGH in active and REST in active:
+        return "REST"
+    if PASSTHROUGH in active and ARMED in active:
+        return "ARMED"
+    owners = sorted({PASSTHROUGH, REST, ARMED} & active)
+    return f"neither REST nor ARMED (active: {', '.join(owners) or 'none of the three'})"
 
 
 def switch_request(states: dict[str, str], controller: str) -> tuple[list[str], list[str]]:
     """(activate, deactivate) of the one switch that leaves ``controller`` holding the arm."""
-    if controller not in STATES:
-        named = ", ".join(f"{name} ({state})" for name, state in STATES.items())
-        raise ValueError(f"{controller} is none of {named}")
+    if controller not in (REST, ARMED):
+        raise ValueError(f"{controller} is neither {REST} (REST) nor {ARMED} (ARMED)")
     active = {name for name, state in states.items() if state == "active"}
     if PASSTHROUGH not in active:
         raise RuntimeError(
@@ -88,30 +99,89 @@ def switch_request(states: dict[str, str], controller: str) -> tuple[list[str], 
         )
     if controller in active:
         return [], []
-    others = [other for other in STATES if other in active]
-    if {controller, *others} == {ARMED, GUIDED}:
-        raise RuntimeError(
-            f"refusing to switch from {STATES[others[0]]} to {STATES[controller]}: "
-            f"switch to {REST} (REST) first"
-        )
-    return [controller], others
+    other = ARMED if controller == REST else REST
+    return [controller], [other] if other in active else []
 
 
 def safe_switch(node: Node, controller: str) -> None:
-    """Make ``controller`` the one that holds the arm, in one STRICT switch."""
+    """Make ``controller`` the one that holds the arm, in one STRICT switch. At REST,
+    cartesian_impedance_controller then takes controllers.yaml's values for the keys
+    free_drive.yaml sets."""
     activate, deactivate = switch_request(controller_states(node), controller)
-    if not activate:
+    if activate:
+        request = SwitchController.Request(
+            activate_controllers=activate,
+            deactivate_controllers=deactivate,
+            strictness=SwitchController.Request.STRICT,
+            activate_asap=True,
+            timeout=Duration(seconds=10).to_msg(),
+        )
+        service = f"{NS}/controller_manager/switch_controller"
+        if not call(node, SwitchController, service, request).ok:
+            raise RuntimeError(
+                f"STRICT switch failed: activate {activate}, deactivate {deactivate}"
+            )
+    else:
         print(f"{controller} is already active: nothing to switch")
-        return
-    request = SwitchController.Request(
-        activate_controllers=activate,
-        deactivate_controllers=deactivate,
-        strictness=SwitchController.Request.STRICT,
-        activate_asap=True,
-        timeout=Duration(seconds=10).to_msg(),
+    if controller == REST:
+        defaults, _ = load_gains(DEFAULT_GAINS)
+        set_gains(node, {name: defaults[name] for name in load_gains(FREE_DRIVE_GAINS)[0]})
+
+
+def _flatten(tree: dict[str, Any], prefix: str = "") -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, value in tree.items():
+        if isinstance(value, dict):
+            out |= _flatten(value, f"{prefix}{key}.")
+        else:
+            out[f"{prefix}{key}"] = value
+    return out
+
+
+def load_gains(path: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    """``(parameters, replay options)`` of cartesian_impedance_controller in a ros2-param-load
+    file: the file's only block, or the one named for the controller. Nested keys are joined
+    with dots."""
+    doc = yaml.safe_load(Path(path).expanduser().read_text())
+    (node,) = [block for name, block in doc.items() if len(doc) == 1 or name.endswith(ARMED)]
+    return _flatten(node["ros__parameters"]), node.get("replay") or {}
+
+
+def parameters_request(gains: dict[str, float]) -> SetParameters.Request:
+    double = ParameterType.PARAMETER_DOUBLE
+    return SetParameters.Request(
+        parameters=[
+            Parameter(name=name, value=ParameterValue(type=double, double_value=float(value)))
+            for name, value in gains.items()
+        ]
     )
-    if not call(node, SwitchController, f"{NS}/controller_manager/switch_controller", request).ok:
-        raise RuntimeError(f"STRICT switch failed: activate {activate}, deactivate {deactivate}")
+
+
+def set_gains(node: Node, gains: dict[str, float]) -> None:
+    request = parameters_request(gains)
+    answer = call(node, SetParameters, f"{NS}/{ARMED}/set_parameters", request)
+    params, results = request.parameters, answer.results
+    if refused := [(p.name, r.reason) for p, r in zip(params, results) if not r.successful]:
+        raise RuntimeError(f"{ARMED} refused {refused}")
+
+
+def full_state(node: Node, states: dict[str, str]) -> str:
+    """cell_state, and FREE_DRIVE when ARMED with no task stiffness."""
+    state = cell_state(states)
+    if state != "ARMED":
+        return state
+    request = GetParameters.Request(names=["task.k_pos_x"])
+    answer = call(node, GetParameters, f"{NS}/{ARMED}/get_parameters", request)
+    return FREE_DRIVE if answer.values[0].double_value == 0.0 else state
+
+
+def free_drive(node: Node) -> None:
+    """From REST: free_drive.yaml's parameters, then the switch to ARMED."""
+    state = cell_state(controller_states(node))
+    if state != "REST":
+        raise RuntimeError(f"refusing free drive: the cell is {state}; it starts from REST")
+    set_gains(node, load_gains(FREE_DRIVE_GAINS)[0])
+    safe_switch(node, ARMED)
 
 
 def check_within_limits(degrees: list[float]) -> None:

@@ -1,11 +1,11 @@
-"""Views of a ChArUco board from the glove camera on the flange, the arm guided by hand. Moves nothing.
+"""Views of a ChArUco board from the glove camera on the flange, moved by hand. Moves nothing.
 
-    pixi run -e jazzy python scripts/crisp_session.py --switch free_drive_controller   # GUIDED
+    pixi run -e jazzy python scripts/crisp_session.py --free-drive
     pixi run -e jazzy python scripts/handeye_capture.py --out ~/yubi_calib/handeye_glove_$(date +%F)
 
-The cell is at GUIDED, the board fixed on the table. Per view: guide the arm until the camera sees
-the board, let go, press Enter. Once the joints are still, the sharpest of three fresh frames of
-/yubi_glove/image/compressed is saved as NNN.png, with the joints in NNN.json. `q` ends. The
+The cell is in free drive, the board fixed on the table. Per view: guide the arm until the camera
+sees the board, let go, press Enter. Once the joints are still, the sharpest of three fresh frames
+of /yubi_glove/image/compressed is saved as NNN.png, with the joints in NNN.json. `q` ends. The
 directory is the input of deploy's robot/scripts/handeye.py solve: manifest.json, robot.urdf from
 /lbr/robot_description, NNN.png and NNN.json. Its result in lbr_link_ee is the `flange` block.
 """
@@ -23,7 +23,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import rclpy
-from kuka_crisp import GUIDED, JOINTS, NS, STATES, cell_state, controller_states
+from kuka_crisp import FREE_DRIVE, JOINTS, NS, controller_states, full_state
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from sensor_msgs.msg import CompressedImage, JointState
@@ -175,9 +175,9 @@ def main() -> int:
     node = rclpy.create_node("handeye_capture")
     count = 0
     try:
-        state = cell_state(controller_states(node))
-        if state != STATES[GUIDED]:
-            print(f"refusing: the cell is {state}. crisp_session.py --switch {GUIDED} first.")
+        state = full_state(node, controller_states(node))
+        if state != FREE_DRIVE:
+            print(f"refusing: the cell is {state}. From REST: crisp_session.py --free-drive.")
             return 1
         description = robot_description(node)
         feeds = Feeds(node)

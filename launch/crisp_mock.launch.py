@@ -111,7 +111,6 @@ def _nodes(context) -> list:
             "controller_manager",
             "--inactive",
             "cartesian_impedance_controller",
-            "free_drive_controller",
         ],
     )
 

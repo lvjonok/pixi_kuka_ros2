@@ -284,9 +284,8 @@ while the arm sits at it. All stiffness and damping are the torque controllers'
 ([`controllers.md`](controllers.md)).
 
 - **Only the torque controllers hold the arm**, at REST too: `joint_trajectory_controller` there,
-  `cartesian_impedance_controller` when ARMED, `free_drive_controller`, damping only, when GUIDED.
-  Without a torque controller the arm floats, gravity compensated, and drifts by any error of the
-  declared load.
+  `cartesian_impedance_controller` when ARMED, damping only in free drive. Without a torque
+  controller the arm floats, gravity compensated, and drifts by any error of the declared load.
 - Running with the spring at zero is part of the safety picture
   ([`commissioning_protocol.md`](commissioning_protocol.md#fri-and-torque-control)); a change of
   the stiffness or the damping in the file is a commissioning decision, not a tuning step.

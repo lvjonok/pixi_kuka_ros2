@@ -133,7 +133,6 @@ def _nodes(context) -> list:
             "600",
             "--inactive",
             "cartesian_impedance_controller",
-            "free_drive_controller",
         ],
     )
 
