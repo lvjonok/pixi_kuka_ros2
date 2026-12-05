@@ -1,4 +1,4 @@
-"""kuka_crisp's switch between REST and ARMED and its homing goal. No ROS graph."""
+"""kuka_crisp's switch between REST, ARMED and GUIDED and its homing goal. No ROS graph."""
 
 from __future__ import annotations
 
@@ -11,14 +11,25 @@ REST = {
     kc.PASSTHROUGH: "active",
     kc.REST: "active",
     kc.ARMED: "inactive",
+    kc.GUIDED: "inactive",
     "joint_state_broadcaster": "active",
 }
 ARMED = REST | {kc.REST: "inactive", kc.ARMED: "active"}
+GUIDED = REST | {kc.REST: "inactive", kc.GUIDED: "active"}
 
 
 def test_a_switch_activates_one_torque_controller_and_deactivates_the_other_at_once():
     assert kc.switch_request(REST, kc.ARMED) == ([kc.ARMED], [kc.REST])
     assert kc.switch_request(ARMED, kc.REST) == ([kc.REST], [kc.ARMED])
+    assert kc.switch_request(REST, kc.GUIDED) == ([kc.GUIDED], [kc.REST])
+    assert kc.switch_request(GUIDED, kc.REST) == ([kc.REST], [kc.GUIDED])
+
+
+def test_armed_and_guided_pass_through_rest():
+    with pytest.raises(RuntimeError, match=kc.REST):
+        kc.switch_request(ARMED, kc.GUIDED)
+    with pytest.raises(RuntimeError, match=kc.REST):
+        kc.switch_request(GUIDED, kc.ARMED)
 
 
 def test_the_state_asked_for_needs_no_switch():
@@ -37,14 +48,15 @@ def test_without_the_passthrough_nothing_is_switched():
         kc.switch_request(REST | {kc.PASSTHROUGH: "inactive"}, kc.ARMED)
 
 
-def test_only_the_two_torque_controllers_can_be_switched_to():
+def test_only_the_three_torque_controllers_can_be_switched_to():
     with pytest.raises(ValueError):
         kc.switch_request(REST, "pose_broadcaster")
 
 
-def test_the_cell_state_names_rest_and_armed():
+def test_the_cell_state_names_rest_armed_and_guided():
     assert kc.cell_state(REST) == "REST"
     assert kc.cell_state(ARMED) == "ARMED"
+    assert kc.cell_state(GUIDED) == "GUIDED"
 
 
 def test_the_home_goal_is_one_point_timed_for_the_joint_with_the_farthest_to_go():

@@ -33,6 +33,10 @@
   ros__parameters:
     end_effector_frame: lbr_umi_camera
 
+/**/free_drive_controller:
+  ros__parameters:
+    end_effector_frame: lbr_umi_camera
+
 /**/cartesian_impedance_controller:
   ros__parameters:
     end_effector_frame: lbr_umi_camera

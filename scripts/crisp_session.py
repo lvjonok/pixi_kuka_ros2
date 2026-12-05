@@ -2,14 +2,15 @@
 
     python scripts/crisp_session.py                                          # prints only
     python scripts/crisp_session.py --switch cartesian_impedance_controller  # REST -> ARMED
-    python scripts/crisp_session.py --switch joint_trajectory_controller     # ARMED -> REST
+    python scripts/crisp_session.py --switch free_drive_controller           # REST -> GUIDED
+    python scripts/crisp_session.py --switch joint_trajectory_controller     # back to REST
     python scripts/crisp_session.py --home                 # MOVES THE ARM to HOME_DEGREES
     python scripts/crisp_session.py --home --home-file F   # MOVES THE ARM to the joints in F
 
---home runs in T1 with the enabling switch held. From ARMED it goes to REST first, then sends
-joint_trajectory_controller one point at the home, waits for its result, and prints the error left.
-The arm stays at REST on the home. F is a file of scripts/capture_home.py: joint_names and position
-in radians.
+ARMED and GUIDED are reached only from REST. --home runs in T1 with the enabling switch held. From
+ARMED or GUIDED it goes to REST first, then sends joint_trajectory_controller one point at the home,
+waits for its result, and prints the error left. The arm stays at REST on the home. F is a file of
+scripts/capture_home.py: joint_names and position in radians.
 """
 
 from __future__ import annotations
@@ -116,7 +117,8 @@ def main() -> int:
     parser.add_argument(
         "--switch",
         metavar="CONTROLLER",
-        help="cartesian_impedance_controller (ARMED) or joint_trajectory_controller (REST)",
+        help="cartesian_impedance_controller (ARMED), free_drive_controller (GUIDED) or "
+        "joint_trajectory_controller (REST)",
     )
     args = parser.parse_args()
     if args.home and args.switch:

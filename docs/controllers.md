@@ -12,6 +12,7 @@ interfaces and writes the position:
 crisp's /lbr/target_pose -> FRIPositionPassthrough (IK, held near q) -> joint position commands
 joint_trajectory_controller     (REST)  -> effort interfaces -> torque overlays
 cartesian_impedance_controller  (ARMED) -> effort interfaces -> torque overlays
+free_drive_controller          (GUIDED) -> effort interfaces -> torque overlays
 ```
 
 `FRITorqueOnly` runs Sunrise's joint stiffness and damping at 0, so the position adds no torque: it steers
@@ -19,7 +20,7 @@ KUKA's friction compensation. The passthrough writes the IK of crisp's Cartesian
 `max_gap_rad` of the measured position, and the measured position while it has no fresh target. Its
 specification is [`position_source.md`](position_source.md).
 
-The passthrough is always active. Exactly one of the two torque controllers owns the effort interfaces:
+The passthrough is always active. Exactly one of the three torque controllers owns the effort interfaces:
 with the joint stiffness at 0 they are all that holds the arm.
 
 ## The controllers
@@ -36,6 +37,7 @@ with the joint stiffness at 0 they are all that holds the arm.
 | `fri_position_passthrough_controller` | `pixi_kuka_ros2/FRIPositionPassthroughController` | active |
 | `joint_trajectory_controller` | `joint_trajectory_controller/JointTrajectoryController` | active: REST |
 | `cartesian_impedance_controller` | `crisp_controllers/CartesianController` | inactive |
+| `free_drive_controller` | `crisp_controllers/CartesianController` | inactive |
 
 The launch activates the active ones as a group (`--activate-as-group`), so the passthrough and
 `joint_trajectory_controller` take the arm in the same control cycle.
@@ -50,36 +52,51 @@ The launch activates the active ones as a group (`--activate-as-group`), so the 
 - `cartesian_impedance_controller` tracks `/lbr/target_pose` at 1300 N/m and 100 Nm/rad, and holds the
   posture with the same joint impedance in its nullspace (`nullspace.stiffness` 5.0 and `damping` 2.0
   times the per-joint weights, `max_tau` 40 Nm). At activation its target is the measured pose.
-- Neither compensates gravity: Sunrise compensates gravity of the arm and of the declared tool load.
+- `free_drive_controller` is the same controller with every task stiffness and the nullspace
+  stiffness at 0. What is left is damping, 10 N s/m and 1 Nm s/rad at the flange and `nullspace.damping`
+  0.2 times the weights (4, 4, 3, 3, 1.6, 1, 0.6 Nm s/rad) on the elbow's self-motion, and the joint limit
+  repulsion, up to 22 Nm within 0.25 rad of a limit. crisp takes a task or nullspace damping of 0 or
+  below as 2 sqrt(k), which is 0 here, so the damping is set explicitly. `variable_max_stiffness` is 0:
+  a stiffness on `/lbr/target_stiffness` is clamped to 0. The operator tunes the damping on the arm.
+- None compensates gravity: Sunrise compensates gravity of the arm and of the declared tool load.
 
 `config/controllers_umi.yaml` goes on top for `tool:=umi` and moves the Cartesian endpoint to the camera.
 
-## REST and ARMED
+## REST, ARMED and GUIDED
 
 | State | Active | Target topics |
 | --- | --- | --- |
 | REST | passthrough, `joint_trajectory_controller` | none: goals on its `follow_joint_trajectory` action. Nothing publishes `/lbr/target_pose`, so the passthrough writes the measured position. |
 | ARMED | passthrough, `cartesian_impedance_controller` | `/lbr/target_pose`, also the passthrough's IK target |
+| GUIDED | passthrough, `free_drive_controller` | none: the arm is moved by hand. Nothing publishes `/lbr/target_pose`, so the passthrough writes the measured position. |
+
+GUIDED needs the tool's load determined in Sunrise with the tool as mounted, the glove included
+([`sunrise_setup.md`](sunrise_setup.md#the-tool-load)): nothing else holds the arm, and a load error is
+a drift. It runs in T1 with the enabling switch held.
 
 crisp ignores a target topic while it has more than one publisher, and so does the passthrough.
 
-When the update of `cartesian_impedance_controller` returns an error or throws, the controller manager
-deactivates it and activates `joint_trajectory_controller`, its `fallback_controllers`, in the same control
-cycle: ARMED ends at REST. The passthrough's update returns no error
-([`position_source.md`](position_source.md#the-law)), and nothing else could own the position command, so
-it has no fallback. These are software checks on a general-purpose PC, not safety functions.
+When the update of `cartesian_impedance_controller` or `free_drive_controller` returns an error or
+throws, the controller manager deactivates it and activates `joint_trajectory_controller`, its
+`fallback_controllers`, in the same control cycle: ARMED or GUIDED ends at REST. The passthrough's
+update returns no error ([`position_source.md`](position_source.md#the-law)), and nothing else could
+own the position command, so it has no fallback. These are software checks on a general-purpose PC,
+not safety functions.
 
 ## Switching
 
 ```bash
 pixi run -e jazzy python scripts/crisp_session.py --switch cartesian_impedance_controller   # ARMED
+pixi run -e jazzy python scripts/crisp_session.py --switch free_drive_controller            # GUIDED
 pixi run -e jazzy python scripts/crisp_session.py --switch joint_trajectory_controller      # REST
 ```
 
-Both go through `safe_switch` in `scripts/kuka_crisp.py`. It refuses unless
+All go through `safe_switch` in `scripts/kuka_crisp.py`. It refuses unless
 `fri_position_passthrough_controller` is active, does nothing when the asked controller is already
-active, and otherwise sends one `STRICT` switch that activates the asked controller and deactivates the
-other: there is no moment with neither. The equivalent by hand:
+active, refuses a switch between ARMED and GUIDED, and otherwise sends one `STRICT` switch that
+activates the asked controller and deactivates the active one: there is no moment with neither. ARMED
+and GUIDED pass through REST, where the trajectory controller holds the arm where it stands. The
+equivalent by hand:
 
 ```bash
 pixi run -e jazzy ros2 control switch_controllers -c /lbr/controller_manager --strict \
@@ -101,7 +118,7 @@ The home is `HOME_DEGREES` in `scripts/kuka_crisp.py`, `[0, 30, 0, -75, 0, 75, 0
 or the joints of `F`, a file of `scripts/capture_home.py` (`joint_names` `lbr_A1` to `lbr_A7` and
 `position` in radians).
 
-`--home` goes to REST first if the arm is armed. It then sends one `FollowJointTrajectory` goal to
+`--home` goes to REST first from ARMED or GUIDED. It then sends one `FollowJointTrajectory` goal to
 `joint_trajectory_controller`: a single point at the home, positions only, with `time_from_start` the
 largest joint delta over `--speed` (10 deg/s). The controller interpolates linearly from the measured
 joints, so no joint's setpoint moves faster than that. `--home` waits for the result, at most the move's
@@ -169,5 +186,6 @@ import sys; sys.path.insert(0, "scripts")
 from kuka_crisp import safe_switch
 
 safe_switch(node, "cartesian_impedance_controller")   # an rclpy node; ARMED
+safe_switch(node, "free_drive_controller")            # GUIDED
 safe_switch(node, "joint_trajectory_controller")      # REST
 ```

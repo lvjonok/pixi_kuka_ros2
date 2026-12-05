@@ -1,9 +1,10 @@
-"""This cell from Python: its controllers, the switch between REST and ARMED, and homing.
+"""This cell from Python: its controllers, the switch between REST, ARMED and GUIDED, and homing.
 
 REST is fri_position_passthrough_controller with joint_trajectory_controller, ARMED the passthrough
-with cartesian_impedance_controller. The passthrough is always active: FRI takes a position every
-cycle. Sunrise's joint stiffness is zero, so one of the two torque controllers holds the arm at
-every moment, and a switch activates one and deactivates the other in one STRICT request.
+with cartesian_impedance_controller, GUIDED the passthrough with free_drive_controller. The
+passthrough is always active: FRI takes a position every cycle. Sunrise's joint stiffness is zero,
+so one torque controller holds the arm at every moment, and a switch activates one and deactivates
+the other in one STRICT request. ARMED and GUIDED are switched only to and from REST.
 """
 
 from __future__ import annotations
@@ -27,6 +28,8 @@ JOINTS = [f"lbr_A{i}" for i in range(1, 8)]
 PASSTHROUGH = "fri_position_passthrough_controller"
 REST = "joint_trajectory_controller"
 ARMED = "cartesian_impedance_controller"
+GUIDED = "free_drive_controller"
+STATES = {REST: "REST", ARMED: "ARMED", GUIDED: "GUIDED"}
 
 # Every joint at least 45 deg from its limit; the all-zeros pose is singular.
 HOME_DEGREES = [0.0, 30.0, 0.0, -75.0, 0.0, 75.0, 0.0]
@@ -63,20 +66,20 @@ def controller_states(node: Node) -> dict[str, str]:
 
 
 def cell_state(states: dict[str, str]) -> str:
-    """REST, ARMED, or what is active instead."""
+    """REST, ARMED, GUIDED, or what is active instead."""
     active = {name for name, state in states.items() if state == "active"}
-    if PASSTHROUGH in active and REST in active:
-        return "REST"
-    if PASSTHROUGH in active and ARMED in active:
-        return "ARMED"
-    owners = sorted({PASSTHROUGH, REST, ARMED} & active)
-    return f"neither REST nor ARMED (active: {', '.join(owners) or 'none of the three'})"
+    owners = [controller for controller in STATES if controller in active]
+    if PASSTHROUGH in active and len(owners) == 1:
+        return STATES[owners[0]]
+    shown = ", ".join(sorted({PASSTHROUGH, *STATES} & active)) or "none of the four"
+    return f"neither REST, ARMED nor GUIDED (active: {shown})"
 
 
 def switch_request(states: dict[str, str], controller: str) -> tuple[list[str], list[str]]:
     """(activate, deactivate) of the one switch that leaves ``controller`` holding the arm."""
-    if controller not in (REST, ARMED):
-        raise ValueError(f"{controller} is neither {REST} (REST) nor {ARMED} (ARMED)")
+    if controller not in STATES:
+        named = ", ".join(f"{name} ({state})" for name, state in STATES.items())
+        raise ValueError(f"{controller} is none of {named}")
     active = {name for name, state in states.items() if state == "active"}
     if PASSTHROUGH not in active:
         raise RuntimeError(
@@ -85,8 +88,13 @@ def switch_request(states: dict[str, str], controller: str) -> tuple[list[str], 
         )
     if controller in active:
         return [], []
-    other = ARMED if controller == REST else REST
-    return [controller], [other] if other in active else []
+    others = [other for other in STATES if other in active]
+    if {controller, *others} == {ARMED, GUIDED}:
+        raise RuntimeError(
+            f"refusing to switch from {STATES[others[0]]} to {STATES[controller]}: "
+            f"switch to {REST} (REST) first"
+        )
+    return [controller], others
 
 
 def safe_switch(node: Node, controller: str) -> None:
