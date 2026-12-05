@@ -8,8 +8,6 @@ The ceiling clamps task.k_rot_*, whose own bound is 5000. At 100 on the KUKA iiw
 UMI, rotation trails its target by ~200 ms (pixi_kuka_ros2 track_tune sweeps 2-3, 26 Sep 2026:
 lag ~= (d_rot + ~11 hidden) / k_rot), and no damping choice gets under that.
 
-Co-Authored-By: Claude Opus 5.5 (1M context) <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_01PYsbnsZbpqrrGZhLJYaMks
 ---
  src/cartesian_controller.yaml | 2 +-
  1 file changed, 1 insertion(+), 1 deletion(-)

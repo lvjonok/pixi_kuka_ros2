@@ -34,7 +34,6 @@ Local change against upstream 0279dc8. Mirrored as a patch in the workspace at
 patches/crisp_controllers-introspection.patch, because the workspace gitignores
 this checkout and import_sources.sh clones it depth-1 with no ref.
 
-Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
 ---
  src/cartesian_controller.cpp | 43 ++++++++++++++++++++++++++++++++++++
  1 file changed, 43 insertions(+)
@@ -124,7 +123,6 @@ The fix mirrors both quantities into std::array members written element-wise
 after the command is computed, so the addresses cannot move. Element-wise
 because an Eigen assignment is exactly what caused this.
 
-Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
 ---
  .../cartesian_controller.hpp                  | 13 ++++++++++
  src/cartesian_controller.cpp                  | 24 +++++++++++++++++--

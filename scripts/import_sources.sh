@@ -68,6 +68,18 @@ fi
 if [[ ! -d "${crisp_dir}/.git" ]]; then
     git clone --depth 1 https://github.com/learnsyslab/crisp_controllers.git "${crisp_dir}"
 fi
+patches=(
+    "${PWD}/patches/crisp_controllers-introspection.patch"
+    "${PWD}/patches/crisp_controllers-activate-clears-targets.patch"
+    "${PWD}/patches/crisp_controllers-rotational-stiffness-ceiling.patch"
+    "${PWD}/patches/crisp_controllers-activate-zeroes-torque.patch"
+    "${PWD}/patches/crisp_controllers-target-twist.patch"
+)
+# Each patch applies on the one before it, so the last one reversing cleanly means all are on.
+if ! git -C "${crisp_dir}" apply --reverse --check "${patches[-1]}" 2>/dev/null; then
+    cat "${patches[@]}" | git -C "${crisp_dir}" apply
+    echo "Applied ${#patches[@]} patches to ${crisp_dir}."
+fi
 
 # crisp_py is the Python client used to drive the arm from scripts. It is also
 # installed as the crisp-python pypi dependency; the clone is here for its

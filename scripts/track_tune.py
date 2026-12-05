@@ -16,9 +16,10 @@ Why a lag exists at all: crisp damps against MEASURED velocity with the target's
 taken as zero, so a target moving at v holds a steady-state error of (D/K) v behind it -- 65 ms
 at k_pos 1300 / d_pos 84. A gains file may set `replay: {lead: true}` to send each target
 (D/K) v ahead of itself, which cancels that at constant speed (v is the recording's own,
-centred over LEAD_WINDOW_S each side), and
-`replay: {max_error_m: 0.04}` to hold the target within that of the arm (crisp's
-max_ee_tracking_error, which a replay otherwise bypasses).
+centred over LEAD_WINDOW_S each side). `replay: {feedforward: true}` instead sends that v and
+the angular velocity with every target on /lbr/target_twist, which crisp damps against in
+place of zero, and a zero twist when the run ends. `replay: {max_error_m: 0.04}` holds the
+target within that of the arm (crisp's max_ee_tracking_error, which a replay otherwise bypasses).
 
 The first recording (26 Sep 2026, baseline gains, cap 0.2 m) ended in a CommandGuard stop:
 the target never exceeded 0.24 m/s over 100 ms, but the arm fell 40-60 mm behind it and then
@@ -60,7 +61,7 @@ import rclpy
 import rclpy.signals
 import yaml
 from controller_manager_msgs.srv import ListControllers
-from geometry_msgs.msg import PoseStamped, WrenchStamped
+from geometry_msgs.msg import PoseStamped, TwistStamped, WrenchStamped
 from rcl_interfaces.msg import Parameter, ParameterType, ParameterValue
 from rcl_interfaces.srv import GetParameters, SetParameters
 from rclpy.executors import ExternalShutdownException, SingleThreadedExecutor
@@ -72,6 +73,7 @@ from std_msgs.msg import String
 
 NS = "/lbr"
 TARGET_TOPIC = f"{NS}/target_pose"
+TWIST_TOPIC = f"{NS}/target_twist"
 CARTESIAN = "cartesian_impedance_controller"
 BASE_FRAME = "lbr_link_0"
 JOINT_NAMES = tuple(f"lbr_A{i + 1}" for i in range(7))
@@ -123,6 +125,7 @@ class Cell(Node):
             JointState, f"{NS}/joint_states", self._on_joints, qos_profile_sensor_data
         )
         self.pub = self.create_publisher(PoseStamped, TARGET_TOPIC, 1) if publish else None
+        self.twist_pub = self.create_publisher(TwistStamped, TWIST_TOPIC, 1) if publish else None
         if not publish:
             self.create_subscription(PoseStamped, TARGET_TOPIC, self._on_target, 10)
             # The estimated contact wrench (tweezer tips, in lbr_umi_camera's axes), so a
@@ -223,6 +226,14 @@ class Cell(Node):
         msg.pose.orientation.x, msg.pose.orientation.y = float(x), float(y)
         msg.pose.orientation.z, msg.pose.orientation.w = float(z), float(w)
         self.pub.publish(msg)
+
+    def publish_twist(self, v: np.ndarray, w: np.ndarray) -> None:
+        msg = TwistStamped()
+        msg.header.stamp = self.get_clock().now().to_msg()
+        msg.header.frame_id = BASE_FRAME
+        msg.twist.linear.x, msg.twist.linear.y, msg.twist.linear.z = (float(x) for x in v)
+        msg.twist.angular.x, msg.twist.angular.y, msg.twist.angular.z = (float(x) for x in w)
+        self.twist_pub.publish(msg)
 
     def velocity_limits(self) -> np.ndarray:
         """Per-joint velocity limits, rad/s, from the robot_description the stack runs."""
@@ -397,10 +408,10 @@ def _approach(cell: Cell, args: argparse.Namespace, vlim: np.ndarray, p0: np.nda
 
 
 def _run(cell: Cell, args: argparse.Namespace, vlim: np.ndarray, t: np.ndarray, P: np.ndarray,
-         R: Rotation, lead: tuple[float, float] | None,
+         R: Rotation, lead: tuple[float, float] | None, feedforward: bool,
          max_error_m: float | None, log: list[dict[str, Any]]) -> None:
     """Send the recorded targets on their own clock; append (sent, measured, dq) each tick."""
-    if lead is not None:
+    if lead is not None or feedforward:
         lo = np.searchsorted(t, t - LEAD_WINDOW_S)
         hi = np.clip(np.searchsorted(t, t + LEAD_WINDOW_S), 0, len(t) - 1)
         span = (t[hi] - t[lo])[:, None]
@@ -425,6 +436,8 @@ def _run(cell: Cell, args: argparse.Namespace, vlim: np.ndarray, t: np.ndarray, 
                 p = mp0 + gap * (max_error_m / np.linalg.norm(gap))
         mp, mr, dq = _guard(cell, args, vlim, p, r)
         cell.publish(p, r)
+        if feedforward:
+            cell.publish_twist(V[i], W[i])
         log.append({"t": el, "ref_p": P[i].tolist(), "ref_q": R[i].as_quat().tolist(),
                     "p": mp.tolist(), "q": mr.as_quat().tolist(),
                     "dq": None if dq is None else dq.tolist()})
@@ -638,12 +651,17 @@ def replay(args: argparse.Namespace) -> int:
             if options.get("lead"):
                 lead = (now["task.d_pos_x"] / now["task.k_pos_x"],
                         now["task.d_rot_x"] / now["task.k_rot_x"])
-            print(f"\n== {path.name}: {now} lead={lead}", flush=True)
+            feedforward = bool(options.get("feedforward"))
+            print(f"\n== {path.name}: {now} lead={lead} feedforward={feedforward}", flush=True)
             time.sleep(0.3)
             aborted = None
             try:
                 _approach(cell, args, vlim, P[0], R[0])
-                _run(cell, args, vlim, t, P, R, lead, options.get("max_error_m"), log)
+                try:
+                    _run(cell, args, vlim, t, P, R, lead, feedforward, options.get("max_error_m"),
+                         log)
+                finally:
+                    cell.publish_twist(np.zeros(3), np.zeros(3))
             except Abort as why:
                 # Hold where the arm is, keep what was logged, and go on to the next file --
                 # unless the cell itself is gone (stale pose, a second publisher).
@@ -656,14 +674,15 @@ def replay(args: argparse.Namespace) -> int:
                     raise
             finally:
                 (out / f"{path.stem}.jsonl").write_text("\n".join(json.dumps(r) for r in log))
-            s = {"gains_file": str(path), "gains": now, "lead": lead,
+            s = {"gains_file": str(path), "gains": now, "lead": lead, "feedforward": feedforward,
                  "max_error_m": options.get("max_error_m"), "aborted": aborted}
             if len(log) > 50:
                 s |= score(log, vlim)
             results.append(s)
             print("   " + "  ".join(f"{k} {v:.1f}" if isinstance(v, float) else f"{k} {v}"
                                      for k, v in s.items() if k not in ("gains", "gains_file",
-                                                                         "lead", "max_error_m",
+                                                                         "lead", "feedforward",
+                                                                         "max_error_m",
                                                                          "aborted")),
                   flush=True)
     except Abort as why:
