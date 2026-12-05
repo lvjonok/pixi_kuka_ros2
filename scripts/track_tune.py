@@ -15,15 +15,15 @@ once per gains file, and scores each run against the same numbers:
 Why a lag exists at all: crisp damps against MEASURED velocity with the target's velocity
 taken as zero, so a target moving at v holds a steady-state error of (D/K) v behind it -- 65 ms
 at k_pos 1300 / d_pos 84. A gains file may set `replay: {lead: true}` to send each target
-(D/K) v ahead of itself, which cancels that at constant speed, and
+(D/K) v ahead of itself, which cancels that at constant speed (v is the recording's own,
+centred over LEAD_WINDOW_S each side), and
 `replay: {max_error_m: 0.04}` to hold the target within that of the arm (crisp's
 max_ee_tracking_error, which a replay otherwise bypasses).
 
 The first recording (26 Sep 2026, baseline gains, cap 0.2 m) ended in a CommandGuard stop:
 the target never exceeded 0.24 m/s over 100 ms, but the arm fell 40-60 mm behind it and then
 surged to catch up, and A4 (75 deg/s, the lowest limit) reached 123 %. `arm_peak_mps` against
-`target_peak_mps` is that surge. The guard then latches: on a violation it returns without
-updating its previous position (command_guard.cpp), so every later sample fails against it.
+`target_peak_mps` is that surge.
 
     # 1. record, while the operator teleoperates (lerobot_pickplace `make teleop-arm`):
     pixi run -e jazzy python scripts/track_tune.py record ~/data/track/rec1.jsonl
@@ -76,6 +76,7 @@ CARTESIAN = "cartesian_impedance_controller"
 BASE_FRAME = "lbr_link_0"
 JOINT_NAMES = tuple(f"lbr_A{i + 1}" for i in range(7))
 RATE_HZ = 100.0
+LEAD_WINDOW_S = 0.05
 # Joined after rclpy shuts down: a spin thread still running when the process exits segfaults
 # (or aborts, "terminate called without an active exception").
 _CELLS: list[Cell] = []
@@ -399,6 +400,12 @@ def _run(cell: Cell, args: argparse.Namespace, vlim: np.ndarray, t: np.ndarray, 
          R: Rotation, lead: tuple[float, float] | None,
          max_error_m: float | None, log: list[dict[str, Any]]) -> None:
     """Send the recorded targets on their own clock; append (sent, measured, dq) each tick."""
+    if lead is not None:
+        lo = np.searchsorted(t, t - LEAD_WINDOW_S)
+        hi = np.clip(np.searchsorted(t, t + LEAD_WINDOW_S), 0, len(t) - 1)
+        span = (t[hi] - t[lo])[:, None]
+        V = (P[hi] - P[lo]) / span
+        W = (R[hi] * R[lo].inv()).as_rotvec() / span
     t0 = time.monotonic()
     i = 0
     shown = -1
@@ -406,12 +413,9 @@ def _run(cell: Cell, args: argparse.Namespace, vlim: np.ndarray, t: np.ndarray, 
         while i + 1 < len(t) and t[i + 1] <= el:
             i += 1
         p, r = P[i], R[i]
-        if lead is not None and i > 0:
-            dt = max(t[i] - t[i - 1], 1e-3)
-            v = (P[i] - P[i - 1]) / dt
-            w = (R[i] * R[i - 1].inv()).as_rotvec() / dt
-            p = p + lead[0] * v
-            r = Rotation.from_rotvec(lead[1] * w) * r
+        if lead is not None:
+            p = p + lead[0] * V[i]
+            r = Rotation.from_rotvec(lead[1] * W[i]) * r
         if max_error_m is not None:
             # crisp's max_ee_tracking_error, which this replay bypasses otherwise.
             with cell.lock:
