@@ -1,0 +1,27 @@
+diff --git a/lbr_fri_ros2/src/guards/command_guard.cpp b/lbr_fri_ros2/src/guards/command_guard.cpp
+index a44982b..7f1140b 100644
+--- a/lbr_fri_ros2/src/guards/command_guard.cpp
++++ b/lbr_fri_ros2/src/guards/command_guard.cpp
+@@ -49,6 +49,7 @@ bool CommandGuard::command_in_velocity_limits_(const_idl_state_t_ref lbr_state)
+     prev_measured_joint_position_ = lbr_state.measured_joint_position;
+     return true;
+   }
++  bool in_limits = true;
+   for (std::size_t i = 0; i < lbr_state.measured_joint_position.size(); ++i) {
+     if (std::abs(prev_measured_joint_position_[i] - lbr_state.measured_joint_position[i]) / dt >
+         parameters_.max_velocities[i]) {
+@@ -56,11 +57,12 @@ bool CommandGuard::command_in_velocity_limits_(const_idl_state_t_ref lbr_state)
+                           ColorScheme::ERROR << "Velocity not in limits for joint '"
+                                              << parameters_.joint_names[i].c_str() << "'"
+                                              << ColorScheme::ENDC);
+-      return false;
++      in_limits = false;
++      break;
+     }
+   }
+   prev_measured_joint_position_ = lbr_state.measured_joint_position;
+-  return true;
++  return in_limits;
+ }
+ 
+ bool CommandGuard::command_in_torque_limits_(const_idl_command_t_ref lbr_command,

@@ -3,6 +3,13 @@ set -euo pipefail
 
 fri_client_version="${FRI_CLIENT_VERSION:-1.17}"
 stack_dir="src/lbr_fri_ros2_stack"
+lbr_dir="src/lbr_fri_ros2_stack"
+lbr_patch="${PWD}/patches/lbr_fri_ros2-velocity-guard-per-cycle.patch"
+if ! git -C "${lbr_dir}" apply --reverse --check "${lbr_patch}" 2>/dev/null; then
+    git -C "${lbr_dir}" apply "${lbr_patch}"
+    echo "Applied ${lbr_patch##*/} to ${lbr_dir}."
+fi
+
 crisp_dir="src/crisp_controllers"
 crisp_py_dir="external/crisp_py"
 
