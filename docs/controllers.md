@@ -103,15 +103,15 @@ pixi run -e jazzy python scripts/crisp_session.py --switch joint_trajectory_cont
 `--free-drive` refuses unless the cell is at REST. It sets the file's parameters over the controller's
 `set_parameters` service and then makes the usual strict switch to ARMED; crisp reads its parameters
 every update. The file sets every task stiffness and the nullspace stiffness to 0. What is left is
-damping, 10 N s/m and 1 Nm s/rad at the flange and `nullspace.damping` 0.2 times the weights (4, 4, 3, 3,
-1.6, 1, 0.6 Nm s/rad) on the elbow's self-motion, and the joint limit repulsion, up to 22 Nm within
+damping, 3 N s/m and 0.3 Nm s/rad at the flange and `nullspace.damping` 0.05 times the weights (1, 1, 0.75,
+0.75, 0.4, 0.25, 0.15 Nm s/rad) on the elbow's self-motion, and the joint limit repulsion, up to 22 Nm within
 0.25 rad of a limit. crisp takes a task or nullspace damping of 0 or below as 2 sqrt(k), which is 0
 here, so the damping is set explicitly. `variable_max_stiffness` is 0: a stiffness on
 `/lbr/target_stiffness` is clamped to 0. The status line reads `ARMED, free drive` while the armed
 controller's `task.k_pos_x` is 0.
 
 `assist.gain`, 0 to 0.5, makes the arm lighter to the hand: a torque along KUKA's external torque beyond
-1 Nm on A1 to A4 and 0.3 Nm on A5 to A7, at most 8 and 3 Nm. It is live, 0.5 in free drive and 0
+1 Nm on A1 to A4 and 0.3 Nm on A5 to A7, at most 8 and 3 Nm. It is live, 0.25 in free drive and 0
 otherwise, and also follows a load error and a contact at the fingertips. On the hardware only
 ([`patches/README.md`](../patches/README.md)).
 

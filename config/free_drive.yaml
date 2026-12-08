@@ -8,18 +8,18 @@
       k_rot_x: 0.0
       k_rot_y: 0.0
       k_rot_z: 0.0
-      d_pos_x: 10.0
-      d_pos_y: 10.0
-      d_pos_z: 10.0
-      d_rot_x: 1.0
-      d_rot_y: 1.0
-      d_rot_z: 1.0
+      d_pos_x: 3.0
+      d_pos_y: 3.0
+      d_pos_z: 3.0
+      d_rot_x: 0.3
+      d_rot_y: 0.3
+      d_rot_z: 0.3
     nullspace:
       stiffness: 0.0
-      damping: 0.2
-    # 0 to 0.5. The higher, the lighter the arm.
+      damping: 0.05
+    # 0 to 0.5. The higher, the lighter the arm, and the sooner it bounces on a contact.
     assist:
-      gain: 0.5
+      gain: 0.25
     variable_max_stiffness:
       translational: 0.0
       rotational: 0.0
