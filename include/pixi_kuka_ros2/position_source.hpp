@@ -64,6 +64,9 @@ class PositionSource {
   // a target arrived since the previous update.
   void update(const Eigen::VectorXd &q_meas, double dt, const PoseTarget *new_target);
 
+  // Realtime. Added to the measured position of every joint while there is no target.
+  void set_idle_gap(double gap_rad) { idle_gap_rad_ = gap_rad; }
+
   const PositionSourceParams &params() const { return params_; }
   bool model_loaded() const { return model_loaded_; }
   bool kinematics_ready() const { return kinematics_ready_; }
@@ -75,7 +78,7 @@ class PositionSource {
   const Eigen::VectorXd &q_ik() const { return q_ik_; }
   const Eigen::VectorXd &gap_clamped() const { return gap_clamped_; }
   const Eigen::VectorXd &step_clamped() const { return step_clamped_; }
-  // The output is the measured position: no target yet, a stale one, or an invalid input.
+  // The output is the measured position plus the idle gap: no target yet, a stale one, or an invalid input.
   bool stale() const { return stale_; }
   std::uint32_t events() const { return events_; }
 
@@ -108,9 +111,11 @@ class PositionSource {
 
   Eigen::VectorXd q_out_;
   Eigen::VectorXd q_ik_;
+  Eigen::VectorXd q_idle_;
   Eigen::VectorXd q_posture_;
   Eigen::VectorXd gap_clamped_;
   Eigen::VectorXd step_clamped_;
+  double idle_gap_rad_ = 0.0;
   bool have_target_ = false;
   bool stale_ = false;
   double since_target_s_ = 0.0;

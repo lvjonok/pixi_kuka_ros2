@@ -135,6 +135,7 @@ bool PositionSource::configure(std::size_t joint_count, const PositionSourcePara
   joint_count_ = joint_count;
   q_out_.setZero(n);
   q_ik_.setZero(n);
+  q_idle_.setZero(n);
   q_posture_.setZero(n);
   gap_clamped_.setZero(n);
   step_clamped_.setZero(n);
@@ -318,7 +319,9 @@ bool PositionSource::ik_step() {
 void PositionSource::fall_back_to_measured(const Eigen::VectorXd &q_meas) {
   stale_ = true;
   q_ik_ = q_meas;
-  clamp_and_step(q_meas, q_meas);
+  q_idle_ = q_meas;
+  q_idle_.array() += idle_gap_rad_;
+  clamp_and_step(q_meas, q_idle_);
 }
 
 void PositionSource::clamp_and_step(const Eigen::VectorXd &q_meas,

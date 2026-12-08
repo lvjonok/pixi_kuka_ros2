@@ -7,11 +7,15 @@ the position adds no torque. It steers KUKA's friction compensation, which acts 
 position and switches off while the arm sits at it. FRI needs a position every cycle, so
 `fri_position_passthrough_controller` is always active.
 
+Friction compensation is on for a joint whose commanded position is more than about 0.005 deg from the
+measured one. Below that A1 to A5 stick by 1 to 2 Nm at standstill; above it the joint torque follows the
+commanded one to about 0.1 Nm, with the gap on either side (bags of 2026-12-03).
+
 The passthrough writes the differential IK of crisp's Cartesian target, `/lbr/target_pose`, held within a
 bounded gap of the measured position. While the cell is ARMED, friction compensation so leads the arm
 toward where crisp's torque is taking it.
 
-Without a target it can use, the position is the measured one. That is the case
+Without a target it can use, the position is the measured one plus `idle_gap_rad`. That is the case
 
 - at REST, where nothing publishes `/lbr/target_pose`;
 - from an activation until the first target arrives;
@@ -26,8 +30,8 @@ A target that is not finite is dropped, and the last good one stays in use until
 ## Parameters
 
 All are parameters of `fri_position_passthrough_controller`. They are read when the controller is
-configured and again at every activation. An activation logs the frames, the topic, the filter, the
-timeout, the damping, the nullspace gain and the margin it took; the per-joint parameters are read with
+configured and again at every activation, `idle_gap_rad` at once. An activation logs the frames, the
+topic, the filter, the timeout, the damping, the nullspace gain and the margin it took; the per-joint parameters are read with
 `ros2 param get`. A value that fails validation fails the activation; the controller stays configured
 and activates once the value is put right.
 
@@ -44,6 +48,7 @@ and activates once the value is put right.
 | `joint_limit_margin_rad` | double | `0.05` | q_ik stays this far inside the description's position limits. A margin that leaves no range fails the activation. |
 | `max_joint_step_rad` | double[7] | `0.004` each | Limit on the change of the output per update: 2 rad/s at 500 Hz. It gives way to the gap clamp. |
 | `max_gap_rad` | double[7] | `0.05, 0.05, 0.05, 0.04, 0.025, 0.025, 0.015` | Per joint, the output stays within this of the measured position. |
+| `idle_gap_rad` | double | `0.0` | Added to the measured position of every joint while there is no target, so that friction compensation stays on at REST and in free drive. 0 to 0.005, also set while the controller runs. Not tried on the arm. |
 
 The defaults are also the values of `config/controllers.yaml`.
 

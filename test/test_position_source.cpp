@@ -377,6 +377,22 @@ TEST(PositionSourceIk, StaleTargetFallsBackAndRecoversLikeAFreshActivation) {
   }
 }
 
+TEST(PositionSourceIk, IdleGapOnlyWithoutATarget) {
+  PositionSource source = make_source(PositionSourceParams());
+  const Eigen::VectorXd q_meas = nominal();
+  source.set_idle_gap(0.001);
+  source.activate(q_meas);
+  source.update(q_meas, kDt, nullptr);
+  EXPECT_LT((source.q_out() - q_meas).cwiseAbs().maxCoeff(), 0.001 + 1e-12);
+  EXPECT_GT((source.q_out() - q_meas).minCoeff(), 0.001 - 1e-12);
+  const PoseTarget target = fk(source, q_meas);
+  for (int update = 0; update < 10; ++update) source.update(q_meas, kDt, &target);
+  EXPECT_LT((source.q_out() - q_meas).cwiseAbs().maxCoeff(), 1e-6);
+  source.set_idle_gap(0.0);
+  for (int update = 0; update < 100; ++update) source.update(q_meas, kDt, nullptr);
+  EXPECT_TRUE(bit_identical(source.q_out(), q_meas));
+}
+
 TEST(PositionSourceIk, NonFiniteInputsFallBack) {
   PositionSource source = make_source(PositionSourceParams());
   const Eigen::VectorXd q_meas = nominal();
@@ -524,6 +540,7 @@ TEST(PositionSourceRealtime, UpdateDoesNotAllocate) {
   target.position.x() += 0.2;
   PoseTarget bad = target;
   bad.position.x() = std::numeric_limits<double>::quiet_NaN();
+  source.set_idle_gap(0.001);
   Eigen::internal::set_is_malloc_allowed(false);
   source.activate(q_meas);
   for (int update = 0; update < 200; ++update) {

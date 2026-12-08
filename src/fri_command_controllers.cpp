@@ -40,6 +40,25 @@ class FRIPositionPassthroughController : public controller_interface::Controller
       auto_declare<double>("joint_limit_margin_rad", defaults.joint_limit_margin_rad);
       auto_declare<std::vector<double>>("max_gap_rad", defaults.max_gap_rad);
       auto_declare<std::vector<double>>("max_joint_step_rad", defaults.max_joint_step_rad);
+      idle_gap_rad_ = auto_declare<double>("idle_gap_rad", 0.0);
+      idle_gap_callback_ = get_node()->add_on_set_parameters_callback(
+          [this](const std::vector<rclcpp::Parameter> &parameters) {
+            rcl_interfaces::msg::SetParametersResult result;
+            result.successful = true;
+            for (const auto &parameter : parameters) {
+              if (parameter.get_name() != "idle_gap_rad") {
+                continue;
+              }
+              const double gap = parameter.as_double();
+              if (!(gap >= 0.0 && gap <= kMaxIdleGapRad)) {
+                result.successful = false;
+                result.reason = "idle_gap_rad must be 0 to " + std::to_string(kMaxIdleGapRad);
+              } else {
+                idle_gap_rad_ = gap;
+              }
+            }
+            return result;
+          });
     } catch (const std::exception &exception) {
       RCLCPP_ERROR(get_node()->get_logger(), "Initialization failed: %s", exception.what());
       return controller_interface::CallbackReturn::ERROR;
@@ -150,6 +169,7 @@ class FRIPositionPassthroughController : public controller_interface::Controller
       target_.orientation.coeffs() << sample.orientation[0], sample.orientation[1],
           sample.orientation[2], sample.orientation[3];
     }
+    source_.set_idle_gap(idle_gap_rad_);
     source_.update(q_meas_, period.seconds(), new_target ? &target_ : nullptr);
     warn_about(source_.events());
 
@@ -159,6 +179,8 @@ class FRIPositionPassthroughController : public controller_interface::Controller
   }
 
  private:
+  static constexpr double kMaxIdleGapRad = 0.005;
+
   struct TargetSample {
     std::uint64_t seq = 0;
     double position[3] = {0.0, 0.0, 0.0};
@@ -315,6 +337,8 @@ class FRIPositionPassthroughController : public controller_interface::Controller
   PositionSource source_;
   Eigen::VectorXd q_meas_;
   PoseTarget target_;
+  std::atomic<double> idle_gap_rad_{0.0};
+  rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr idle_gap_callback_;
 
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr target_subscription_;
   std::string subscribed_topic_;
