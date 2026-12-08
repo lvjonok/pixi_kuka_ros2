@@ -3,13 +3,6 @@ set -euo pipefail
 
 fri_client_version="${FRI_CLIENT_VERSION:-1.17}"
 stack_dir="src/lbr_fri_ros2_stack"
-lbr_dir="src/lbr_fri_ros2_stack"
-lbr_patch="${PWD}/patches/lbr_fri_ros2-velocity-guard-per-cycle.patch"
-if ! git -C "${lbr_dir}" apply --reverse --check "${lbr_patch}" 2>/dev/null; then
-    git -C "${lbr_dir}" apply "${lbr_patch}"
-    echo "Applied ${lbr_patch##*/} to ${lbr_dir}."
-fi
-
 crisp_dir="src/crisp_controllers"
 crisp_py_dir="external/crisp_py"
 
@@ -18,6 +11,11 @@ mkdir -p src
 if [[ ! -d "${stack_dir}/.git" ]]; then
     git clone --depth 1 --branch jazzy \
         https://github.com/lbr-stack/lbr_fri_ros2_stack.git "${stack_dir}"
+fi
+lbr_patch="${PWD}/patches/lbr_fri_ros2-velocity-guard-per-cycle.patch"
+if ! git -C "${stack_dir}" apply --reverse --check "${lbr_patch}" 2>/dev/null; then
+    git -C "${stack_dir}" apply "${lbr_patch}"
+    echo "Applied ${lbr_patch##*/} to ${stack_dir}."
 fi
 
 # A local manifest takes precedence, so this workspace can support an FRI

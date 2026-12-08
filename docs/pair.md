@@ -26,7 +26,8 @@ sends to 30200 goes to the follower's driver on 30201. Once after every boot of 
 application starts**:
 
 ```bash
-sudo iptables -t nat -A PREROUTING -s 172.31.1.157 -p udp --dport 30200 -j REDIRECT --to-ports 30201
+sudo iptables -t nat -A PREROUTING -s 172.31.1.157 -p udp --dport 30200 \
+    -j DNAT --to-destination 172.31.1.148:30201
 sudo iptables -t nat -L PREROUTING -n     # shows the rule
 ```
 
