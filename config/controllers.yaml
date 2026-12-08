@@ -84,6 +84,8 @@
     joint_limit_margin_rad: 0.05
     max_joint_step_rad: [0.004, 0.004, 0.004, 0.004, 0.004, 0.004, 0.004]
     max_gap_rad: [0.05, 0.05, 0.05, 0.04, 0.025, 0.025, 0.015]
+    # Without a target: keeps KUKA's friction compensation on.
+    idle_gap_rad: 0.002
 
 /**/pose_broadcaster:
   ros__parameters:

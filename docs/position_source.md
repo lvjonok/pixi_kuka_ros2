@@ -48,9 +48,9 @@ and activates once the value is put right.
 | `joint_limit_margin_rad` | double | `0.05` | q_ik stays this far inside the description's position limits. A margin that leaves no range fails the activation. |
 | `max_joint_step_rad` | double[7] | `0.004` each | Limit on the change of the output per update: 2 rad/s at 500 Hz. It gives way to the gap clamp. |
 | `max_gap_rad` | double[7] | `0.05, 0.05, 0.05, 0.04, 0.025, 0.025, 0.015` | Per joint, the output stays within this of the measured position. |
-| `idle_gap_rad` | double | `0.0` | Added to the measured position of every joint while there is no target, so that friction compensation stays on at REST and in free drive. 0 to 0.005, also set while the controller runs. Not tried on the arm. |
+| `idle_gap_rad` | double | `0.0` | Added to the measured position of every joint while there is no target, so that friction compensation stays on at REST and in free drive. 0 to 0.005, also set while the controller runs. |
 
-The defaults are also the values of `config/controllers.yaml`.
+The defaults are also the values of `config/controllers.yaml`, which sets `idle_gap_rad` to 0.002.
 
 ## The law
 

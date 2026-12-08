@@ -17,9 +17,9 @@
     nullspace:
       stiffness: 0.0
       damping: 0.2
-    # 0 to 0.5. The higher, the lighter the arm. Not tried on the arm.
+    # 0 to 0.5. The higher, the lighter the arm.
     assist:
-      gain: 0.0
+      gain: 0.5
     variable_max_stiffness:
       translational: 0.0
       rotational: 0.0
