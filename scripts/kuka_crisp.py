@@ -49,7 +49,8 @@ JOINT_LIMITS_DEG = [170.0, 120.0, 170.0, 120.0, 170.0, 120.0, 175.0]
 # lbr_fri_ros2's command guard ends the FRI session when a measured joint velocity passes the
 # description's limit.
 HOME_SPEED_DEG_S = 10.0
-HOME_TOLERANCE_DEG = 1.0
+# A hand on the tool holds the arm a few degrees off.
+HOME_TOLERANCE_DEG = 5.0
 # Past the move's time: joint_trajectory_controller's goal_time is 5 s.
 HOME_RESULT_MARGIN_S = 10.0
 
@@ -204,6 +205,7 @@ def home_goal(start: np.ndarray, goal: np.ndarray, speed: float) -> FollowJointT
 def home(node: Node, degrees: list[float], speed_deg_s: float = HOME_SPEED_DEG_S) -> np.ndarray:
     """MOVES THE ARM: send joint_trajectory_controller one point at ``degrees`` at REST and wait for
     its result. The arm stays at REST, held on the home or, after an aborted goal, where it stood.
+    Ctrl-C cancels the move.
     Returns the error per joint when the controller answers or the wait ends, degrees."""
     check_within_limits(degrees)
     state = cell_state(controller_states(node))
@@ -240,12 +242,19 @@ def home(node: Node, degrees: list[float], speed_deg_s: float = HOME_SPEED_DEG_S
         if not client.wait_for_server(timeout_sec=10.0):
             raise RuntimeError(f"{action} is not available: is {REST} loaded?")
         sent = client.send_goal_async(request)
-        rclpy.spin_until_future_complete(node, sent, timeout_sec=10.0)
-        if not sent.done() or not sent.result().accepted:
-            raise RuntimeError(f"{REST} did not accept the goal")
-        answer = sent.result().get_result_async()
-        timeout = duration + HOME_RESULT_MARGIN_S
-        rclpy.spin_until_future_complete(node, answer, timeout_sec=timeout)
+        try:
+            rclpy.spin_until_future_complete(node, sent, timeout_sec=10.0)
+            if not sent.done() or not sent.result().accepted:
+                raise RuntimeError(f"{REST} did not accept the goal")
+            answer = sent.result().get_result_async()
+            timeout = duration + HOME_RESULT_MARGIN_S
+            rclpy.spin_until_future_complete(node, answer, timeout_sec=timeout)
+        except KeyboardInterrupt:
+            rclpy.spin_until_future_complete(node, sent, timeout_sec=2.0)
+            if sent.done() and sent.result().accepted:
+                cancelled = sent.result().cancel_goal_async()
+                rclpy.spin_until_future_complete(node, cancelled, timeout_sec=2.0)
+            raise
         if answer.done():
             result = answer.result().result
             print(f"{REST}: {result.error_string or f'error code {result.error_code}'}")

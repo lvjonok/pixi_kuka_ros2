@@ -69,7 +69,7 @@ scripts/crisp_session.py`, on the shell's domain and network; its options:
 | `--switch cartesian_impedance_controller` | REST to ARMED, one strict switch. | no, but crisp's Cartesian impedance takes the arm |
 | `--free-drive` | From REST: `config/free_drive.yaml` on `cartesian_impedance_controller`, then the switch to ARMED. | no, but nothing holds the arm then: a hand moves it |
 | `--switch joint_trajectory_controller` | ARMED to REST, one strict switch, then `controllers.yaml`'s values for the keys of `free_drive.yaml`. | no, but the trajectory controller takes the arm where it stands |
-| `--home [--home-file F] [--speed DEG_S]` | **MOVES THE ARM** to the home joints at REST. | **yes** |
+| `--home [--home-file F] [--speed DEG_S]` | **MOVES THE ARM** to the home joints at REST. With `--free-drive`, free drive follows. | **yes** |
 
 ## Bringing up the real robot
 
@@ -123,7 +123,7 @@ pixi run -e jazzy python scripts/crisp_session.py --home --home-file F   # a hom
 
 From ARMED it goes to REST first. It sends `joint_trajectory_controller` one point at the home, timed so
 that no joint moves faster than 10 deg/s, waits for the result, and prints the final error per joint; an
-error above 1 deg is reported.
+error above 5 deg is reported. Ctrl-C stops the move.
 → [`docs/controllers.md`](docs/controllers.md#homing)
 
 **8. Arm, and go back to REST.**

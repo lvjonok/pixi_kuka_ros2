@@ -366,7 +366,7 @@ pixi run -e jazzy python scripts/crisp_session.py --home
 ```
 
 It refuses when `fri_position_passthrough_controller` is not active. It waits for the
-controller's result and prints the final error per joint; a joint more than 1 deg from the home
+controller's result and prints the final error per joint; a joint more than 5 deg from the home
 is reported, and the command exits with 1. Raise `--speed` only with care: the
 FRI command guard trips on **measured** velocity exceeding the limit of the robot description
 and answers by stopping the session.

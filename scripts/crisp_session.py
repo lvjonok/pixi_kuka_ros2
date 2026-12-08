@@ -6,19 +6,22 @@
     python scripts/crisp_session.py --switch joint_trajectory_controller     # ARMED -> REST
     python scripts/crisp_session.py --home                 # MOVES THE ARM to HOME_DEGREES
     python scripts/crisp_session.py --home --home-file F   # MOVES THE ARM to the joints in F
+    python scripts/crisp_session.py --home --free-drive    # MOVES THE ARM to its home -> free drive
 
 --free-drive sets config/free_drive.yaml on cartesian_impedance_controller and arms: no stiffness, a
 little damping, the arm moved by hand. Every switch to REST sets controllers.yaml's values back.
 --home runs in T1 with the enabling switch held. From ARMED it goes to REST first, then sends
 joint_trajectory_controller one point at the home, waits for its result, and prints the error left.
-The arm stays at REST on the home. F is a file of scripts/capture_home.py: joint_names and position
-in radians.
+The arm stays at REST on the home; with --free-drive, free drive follows. Ctrl-C stops the move, and
+the arm stays at REST there. F is a file of scripts/capture_home.py: joint_names and position in
+radians.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import signal
 import sys
 import time
 from pathlib import Path
@@ -41,6 +44,7 @@ from kuka_crisp import (
 )
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
+from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import JointState
 
 
@@ -88,10 +92,6 @@ def run(node: Node, args: argparse.Namespace, home_degrees: list[float]) -> int:
         print(f"\nswitching to {args.switch} ...")
         safe_switch(node, args.switch)
         show_active(node)
-    if args.free_drive:
-        print("\nfree drive: config/free_drive.yaml, then ARMED ...")
-        free_drive(node)
-        show_active(node)
     if args.home:
         if state != "REST":
             print(f"\nswitching to {REST} (REST)")
@@ -103,6 +103,10 @@ def run(node: Node, args: argparse.Namespace, home_degrees: list[float]) -> int:
         if np.max(np.abs(error)) > HOME_TOLERANCE_DEG:
             print(f"not within {HOME_TOLERANCE_DEG:g} deg of the home")
             return 1
+    if args.free_drive:
+        print("\nfree drive: config/free_drive.yaml, then ARMED ...")
+        free_drive(node)
+        show_active(node)
     return 0
 
 
@@ -130,11 +134,11 @@ def main() -> int:
     parser.add_argument(
         "--free-drive",
         action="store_true",
-        help="from REST: config/free_drive.yaml on cartesian_impedance_controller, then ARMED",
+        help="config/free_drive.yaml on cartesian_impedance_controller, then ARMED; from REST",
     )
     args = parser.parse_args()
-    if args.home + bool(args.switch) + args.free_drive > 1:
-        parser.error("--home, --switch and --free-drive are separate steps; run one at a time.")
+    if args.switch and (args.home or args.free_drive):
+        parser.error("--switch is a step of its own.")
     if args.speed <= 0.0:
         parser.error("--speed must be above 0.")
 
@@ -147,13 +151,19 @@ def main() -> int:
         home_degrees = [float(np.degrees(value)) for value in captured["position"]]
         print(f"home from {args.home_file}: {np.round(home_degrees, 2).tolist()} deg")
 
-    rclpy.init()
+    # rclpy's own handler would end the context that cancels the move. A background job of a shell
+    # script starts with SIGINT ignored.
+    rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     node = rclpy.create_node("crisp_session")
     try:
         return run(node, args, home_degrees)
     except (RuntimeError, ValueError) as why:
         print(f"\n{why}")
         return 1
+    except KeyboardInterrupt:
+        print("\nstopped")
+        return 130
     finally:
         node.destroy_node()
         rclpy.try_shutdown()

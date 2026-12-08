@@ -143,7 +143,7 @@ or the joints of `F`, a file of `scripts/capture_home.py` (`joint_names` `lbr_A1
 `joint_trajectory_controller`: a single point at the home, positions only, with `time_from_start` the
 largest joint delta over `--speed` (10 deg/s). The controller interpolates linearly from the measured
 joints, so no joint's setpoint moves faster than that. `--home` waits for the result, at most the move's
-time plus 10 s, prints it and the final error per joint, and exits with 1 when a joint is more than 1 deg
+time plus 10 s, prints it and the final error per joint, and exits with 1 when a joint is more than 5 deg
 from the home.
 
 The controller has no position tolerance: a goal succeeds once every joint is slower than 0.02 rad/s
