@@ -1,4 +1,6 @@
-"""This cell from Python: its controllers, the switch between REST and ARMED, free drive, homing.
+"""One arm from Python: its controllers, the switch between REST and ARMED, free drive, homing.
+
+Every function takes a node in the arm's namespace.
 
 REST is fri_position_passthrough_controller with joint_trajectory_controller, ARMED the passthrough
 with cartesian_impedance_controller. The passthrough is always active: FRI takes a position every
@@ -8,6 +10,8 @@ every moment, and a switch activates one and deactivates the other in one STRICT
 Free drive is ARMED with config/free_drive.yaml's parameters on cartesian_impedance_controller.
 They are set at REST before arming, and every switch to REST sets controllers.yaml's values back
 for the same keys.
+
+The follower of a pair has a third state, FOLLOWING: the passthrough with joint_follow_controller.
 """
 
 from __future__ import annotations
@@ -30,12 +34,14 @@ from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import JointState
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 
-NS = "/lbr"
 JOINTS = [f"lbr_A{i}" for i in range(1, 8)]
 
 PASSTHROUGH = "fri_position_passthrough_controller"
 REST = "joint_trajectory_controller"
 ARMED = "cartesian_impedance_controller"
+FOLLOWING = "joint_follow_controller"
+# The controllers that hold the arm, one at a time, and the state each makes.
+STATES = {REST: "REST", ARMED: "ARMED", FOLLOWING: "FOLLOWING"}
 FREE_DRIVE = "ARMED, free drive"
 
 CONFIG = Path(__file__).resolve().parent.parent / "config"
@@ -60,11 +66,11 @@ def call(node: Node, service_type, name: str, request, timeout_s: float = 10.0):
     client = node.create_client(service_type, name)
     try:
         if not client.wait_for_service(timeout_sec=timeout_s):
-            raise RuntimeError(f"{name} is not available: is the stack up?")
+            raise RuntimeError(f"{client.srv_name} is not available: is the stack up?")
         future = client.call_async(request)
         rclpy.spin_until_future_complete(node, future, timeout_sec=timeout_s)
         if not future.done():
-            raise RuntimeError(f"{name} did not answer in {timeout_s:g} s")
+            raise RuntimeError(f"{client.srv_name} did not answer in {timeout_s:g} s")
         return future.result()
     finally:
         node.destroy_client(client)
@@ -72,26 +78,26 @@ def call(node: Node, service_type, name: str, request, timeout_s: float = 10.0):
 
 def controller_states(node: Node) -> dict[str, str]:
     answer = call(
-        node, ListControllers, f"{NS}/controller_manager/list_controllers", ListControllers.Request()
+        node, ListControllers, "controller_manager/list_controllers", ListControllers.Request()
     )
     return {controller.name: controller.state for controller in answer.controller}
 
 
 def cell_state(states: dict[str, str]) -> str:
-    """REST, ARMED, or what is active instead."""
+    """REST, ARMED, FOLLOWING, or what is active instead."""
     active = {name for name, state in states.items() if state == "active"}
-    if PASSTHROUGH in active and REST in active:
-        return "REST"
-    if PASSTHROUGH in active and ARMED in active:
-        return "ARMED"
-    owners = sorted({PASSTHROUGH, REST, ARMED} & active)
-    return f"neither REST nor ARMED (active: {', '.join(owners) or 'none of the three'})"
+    if PASSTHROUGH in active:
+        for controller, state in STATES.items():
+            if controller in active:
+                return state
+    owners = sorted({PASSTHROUGH, *STATES} & active)
+    return f"not held (active: {', '.join(owners) or 'none of its controllers'})"
 
 
 def switch_request(states: dict[str, str], controller: str) -> tuple[list[str], list[str]]:
     """(activate, deactivate) of the one switch that leaves ``controller`` holding the arm."""
-    if controller not in (REST, ARMED):
-        raise ValueError(f"{controller} is neither {REST} (REST) nor {ARMED} (ARMED)")
+    if controller not in STATES:
+        raise ValueError(f"{controller} is none of {', '.join(STATES)}")
     active = {name for name, state in states.items() if state == "active"}
     if PASSTHROUGH not in active:
         raise RuntimeError(
@@ -100,8 +106,7 @@ def switch_request(states: dict[str, str], controller: str) -> tuple[list[str], 
         )
     if controller in active:
         return [], []
-    other = ARMED if controller == REST else REST
-    return [controller], [other] if other in active else []
+    return [controller], [other for other in STATES if other in active]
 
 
 def safe_switch(node: Node, controller: str) -> None:
@@ -117,7 +122,7 @@ def safe_switch(node: Node, controller: str) -> None:
             activate_asap=True,
             timeout=Duration(seconds=10).to_msg(),
         )
-        service = f"{NS}/controller_manager/switch_controller"
+        service = "controller_manager/switch_controller"
         if not call(node, SwitchController, service, request).ok:
             raise RuntimeError(
                 f"STRICT switch failed: activate {activate}, deactivate {deactivate}"
@@ -160,7 +165,7 @@ def parameters_request(gains: dict[str, float]) -> SetParameters.Request:
 
 def set_gains(node: Node, gains: dict[str, float]) -> None:
     request = parameters_request(gains)
-    answer = call(node, SetParameters, f"{NS}/{ARMED}/set_parameters", request)
+    answer = call(node, SetParameters, f"{ARMED}/set_parameters", request)
     params, results = request.parameters, answer.results
     if refused := [(p.name, r.reason) for p, r in zip(params, results) if not r.successful]:
         raise RuntimeError(f"{ARMED} refused {refused}")
@@ -172,7 +177,7 @@ def full_state(node: Node, states: dict[str, str]) -> str:
     if state != "ARMED":
         return state
     request = GetParameters.Request(names=["task.k_pos_x"])
-    answer = call(node, GetParameters, f"{NS}/{ARMED}/get_parameters", request)
+    answer = call(node, GetParameters, f"{ARMED}/get_parameters", request)
     return FREE_DRIVE if answer.values[0].double_value == 0.0 else state
 
 
@@ -215,17 +220,17 @@ def home(node: Node, degrees: list[float], speed_deg_s: float = HOME_SPEED_DEG_S
     latest: dict[str, float] = {}
     subscription = node.create_subscription(
         JointState,
-        f"{NS}/joint_states",
+        "joint_states",
         lambda message: latest.update(zip(message.name, message.position)),
         qos_profile_sensor_data,
     )
-    action = f"{NS}/{REST}/follow_joint_trajectory"
+    action = f"{REST}/follow_joint_trajectory"
     client = ActionClient(node, FollowJointTrajectory, action)
     try:
         deadline = time.monotonic() + 10.0
         while not set(JOINTS) <= latest.keys():
             if time.monotonic() > deadline:
-                raise RuntimeError(f"no {NS}/joint_states within 10 s: is the stack up?")
+                raise RuntimeError(f"no {subscription.topic_name} within 10 s: is the stack up?")
             rclpy.spin_once(node, timeout_sec=0.1)
 
         def measured() -> np.ndarray:

@@ -1,0 +1,204 @@
+diff --git a/include/crisp_controllers/cartesian_controller.hpp b/include/crisp_controllers/cartesian_controller.hpp
+index 8c0ea55..01850e7 100644
+--- a/include/crisp_controllers/cartesian_controller.hpp
++++ b/include/crisp_controllers/cartesian_controller.hpp
+@@ -173,6 +173,23 @@ private:
+   };
+   realtime_tools::RealtimeBuffer<TargetTwist> target_twist_buffer_;
+ 
++  /** @brief The other arm's external torque and the controller's clock in seconds at receipt */
++  struct PeerTorque {
++    std::array<double, 7> torque{};
++    double received = -std::numeric_limits<double>::infinity();
++  };
++  realtime_tools::RealtimeBuffer<PeerTorque> peer_torque_buffer_;
++  rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr feedback_sub_;
++  /** @brief Mean of the other arm's external torque over the tare */
++  Eigen::VectorXd feedback_bias_;
++  /** @brief The other arm's external torque without the bias, after filtering */
++  Eigen::VectorXd feedback_torque_;
++  Eigen::VectorXd tau_feedback;
++  int feedback_tare_samples_ = 0;
++  double feedback_tare_elapsed_ = 0.0;
++  double feedback_ramp_ = 0.0;
++  bool feedback_fresh_ = false;
++
+   /** @brief Target position in Cartesian space */
+   Eigen::Vector3d target_position_;
+   /** @brief Target orientation as quaternion */
+diff --git a/src/cartesian_controller.cpp b/src/cartesian_controller.cpp
+index 88f3073..17a2a80 100644
+--- a/src/cartesian_controller.cpp
++++ b/src/cartesian_controller.cpp
+@@ -69,7 +69,7 @@ CartesianController::state_interface_configuration() const {
+ }
+ 
+ controller_interface::return_type
+-CartesianController::update(const rclcpp::Time & time, const rclcpp::Duration & /*period*/) {
++CartesianController::update(const rclcpp::Time & time, const rclcpp::Duration & period) {
+   
+   // Update current state information with EMA filtered values
+   updateCurrentState();
+@@ -240,8 +240,37 @@ CartesianController::update(const rclcpp::Time & time, const rclcpp::Duration &
+     }
+   }
+ 
++  if (feedback_sub_) {
++    const auto & peer = *peer_torque_buffer_.readFromRT();
++    const bool fresh = get_node()->now().seconds() - peer.received < params_.feedback.timeout;
++    const bool tare = feedback_tare_elapsed_ < params_.feedback.tare;
++    if (fresh && tare) {
++      feedback_tare_elapsed_ += period.seconds();
++      ++feedback_tare_samples_;
++    } else if (fresh) {
++      feedback_ramp_ = feedback_fresh_
++        ? std::min(feedback_ramp_ + period.seconds() / params_.feedback.ramp, 1.0)
++        : 0.0;
++    }
++    feedback_fresh_ = fresh;
++    for (size_t i = 0; i < params_.joints.size(); ++i) {
++      if (fresh && tare) {
++        feedback_bias_[i] += (peer.torque[i] - feedback_bias_[i]) / feedback_tare_samples_;
++      }
++      const double input = fresh ? peer.torque[i] - feedback_bias_[i] : 0.0;
++      feedback_torque_[i] =
++        params_.feedback.filter * feedback_torque_[i] + (1.0 - params_.feedback.filter) * input;
++      const double push =
++        std::max(std::abs(feedback_torque_[i]) - params_.feedback.deadband[i], 0.0);
++      tau_feedback[i] = feedback_ramp_ *
++        std::copysign(
++          std::min(params_.feedback.gain * push, params_.feedback.max_torque[i]),
++          feedback_torque_[i]);
++    }
++  }
++
+   tau_d << tau_task + tau_nullspace + tau_friction + tau_coriolis + tau_gravity + tau_joint_limits +
+-      tau_wrench + tau_assist;
++      tau_wrench + tau_assist + tau_feedback;
+ 
+   if (params_.limit_torques) {
+     tau_d = saturateTorqueRate(tau_d, tau_previous, params_.max_delta_tau);
+@@ -539,6 +568,43 @@ CartesianController::on_configure(const rclcpp_lifecycle::State & /*previous_sta
+   }
+   external_torque_ = Eigen::VectorXd::Zero(model_.nv);
+   tau_assist = Eigen::VectorXd::Zero(model_.nv);
++  feedback_bias_ = Eigen::VectorXd::Zero(model_.nv);
++  feedback_torque_ = Eigen::VectorXd::Zero(model_.nv);
++  tau_feedback = Eigen::VectorXd::Zero(model_.nv);
++  feedback_sub_.reset();
++  if (!params_.feedback.topic.empty()) {
++    const auto joint_count = PeerTorque{}.torque.size();
++    if (
++      params_.joints.size() != joint_count || params_.feedback.deadband.size() != joint_count ||
++      params_.feedback.max_torque.size() != joint_count) {
++      RCLCPP_ERROR(
++        get_node()->get_logger(),
++        "feedback needs %zu joints, and feedback.deadband and feedback.max_torque a value per joint.",
++        joint_count);
++      return CallbackReturn::ERROR;
++    }
++    feedback_sub_ = get_node()->create_subscription<sensor_msgs::msg::JointState>(
++      params_.feedback.topic,
++      rclcpp::SensorDataQoS(),
++      [this, joints = params_.joints](const std::shared_ptr<sensor_msgs::msg::JointState> msg) {
++        const auto & names = msg->name;
++        if (msg->effort.size() != (names.empty() ? joints.size() : names.size())) {
++          return;
++        }
++        PeerTorque peer;
++        for (size_t i = 0; i < joints.size(); ++i) {
++          const size_t source = names.empty()
++            ? i
++            : std::find(names.begin(), names.end(), joints[i]) - names.begin();
++          if (source == msg->effort.size() || !std::isfinite(msg->effort[source])) {
++            return;
++          }
++          peer.torque[i] = msg->effort[source];
++        }
++        peer.received = get_node()->now().seconds();
++        peer_torque_buffer_.writeFromNonRT(peer);
++      });
++  }
+   tau_friction = Eigen::VectorXd::Zero(model_.nv);
+   tau_coriolis = Eigen::VectorXd::Zero(model_.nv);
+   tau_gravity = Eigen::VectorXd::Zero(model_.nv);
+@@ -613,6 +679,7 @@ CartesianController::on_configure(const rclcpp_lifecycle::State & /*previous_sta
+       REGISTER_ROS2_CONTROL_INTROSPECTION("tau_wrench_" + std::to_string(i), &tau_wrench[i]);
+       REGISTER_ROS2_CONTROL_INTROSPECTION("tau_friction_" + std::to_string(i), &tau_friction[i]);
+       REGISTER_ROS2_CONTROL_INTROSPECTION("tau_assist_" + std::to_string(i), &tau_assist[i]);
++      REGISTER_ROS2_CONTROL_INTROSPECTION("tau_feedback_" + std::to_string(i), &tau_feedback[i]);
+       REGISTER_ROS2_CONTROL_INTROSPECTION("tau_coriolis_" + std::to_string(i), &tau_coriolis[i]);
+       REGISTER_ROS2_CONTROL_INTROSPECTION("tau_gravity_" + std::to_string(i), &tau_gravity[i]);
+     }
+@@ -762,6 +829,14 @@ CartesianController::on_activate(const rclcpp_lifecycle::State & /*previous_stat
+   target_wrench_.setZero();
+   target_twist_buffer_.writeFromNonRT(TargetTwist{});
+   external_torque_.setZero();
++  peer_torque_buffer_.writeFromNonRT(PeerTorque{});
++  feedback_bias_.setZero();
++  feedback_torque_.setZero();
++  tau_feedback.setZero();
++  feedback_tare_samples_ = 0;
++  feedback_tare_elapsed_ = 0.0;
++  feedback_ramp_ = 0.0;
++  feedback_fresh_ = false;
+   // The output filter and the torque-rate limit both start from tau_previous, which only
+   // on_configure zeroed: an activation began from the torque the LAST session ended on and
+   // replayed it for tens of ms (filter.output_torque weights the previous value 0.8 per cycle).
+diff --git a/src/cartesian_controller.yaml b/src/cartesian_controller.yaml
+index ad33217..22d7895 100644
+--- a/src/cartesian_controller.yaml
++++ b/src/cartesian_controller.yaml
+@@ -367,6 +367,52 @@ cartesian_controller:
+       read_only: true
+       description: "The most assist torque per joint, Nm."
+ 
++  feedback:
++    topic:
++      type: string
++      default_value: ""
++      read_only: true
++      description: "sensor_msgs/JointState whose effort is the other arm's external torque. Empty: no feedback."
++    gain:
++      type: double
++      default_value: 0.0
++      description: "Joint torque added per Nm of the other arm's filtered external torque beyond the deadband, in its direction."
++      validation:
++        bounds<>: [0.0, 1.0]
++    filter:
++      type: double
++      default_value: 0.8
++      description: "Weight on the previous value of the other arm's external torque per control loop."
++      validation:
++        bounds<>: [0.0, 0.999]
++    deadband:
++      type: double_array
++      default_value: [1.0, 1.0, 1.0, 1.0, 0.3, 0.3, 0.3]
++      read_only: true
++      description: "The other arm's external torque per joint that gets no feedback, Nm."
++    max_torque:
++      type: double_array
++      default_value: [20.0, 20.0, 15.0, 15.0, 6.0, 5.0, 4.0]
++      read_only: true
++      description: "The most feedback torque per joint, Nm."
++    timeout:
++      type: double
++      default_value: 0.05
++      read_only: true
++      description: "Age in seconds at which the other arm's external torque counts as zero."
++    tare:
++      type: double
++      default_value: 0.5
++      read_only: true
++      description: "Seconds of data after activation whose mean is the zero of the other arm's external torque. No feedback until then."
++    ramp:
++      type: double
++      default_value: 2.0
++      read_only: true
++      description: "Seconds over which the feedback rises after the tare, and after a gap in the data."
++      validation:
++        gt<>: [0.0]
++
+   variable_max_stiffness:
+     translational:
+       type: double

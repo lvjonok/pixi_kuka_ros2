@@ -36,6 +36,10 @@
       type: crisp_controllers/CartesianController
       fallback_controllers: [joint_trajectory_controller]
 
+    joint_follow_controller:
+      type: pixi_kuka_ros2/JointFollowController
+      fallback_controllers: [joint_trajectory_controller]
+
     joint_trajectory_controller:
       type: joint_trajectory_controller/JointTrajectoryController
 
@@ -198,6 +202,31 @@
     # The controller publishes nothing itself: its terms are read from
     # /lbr/controller_manager/introspection_data. crisp reads this parameter in on_configure only.
     enable_introspection: true
+
+# Joint impedance to the joints of another arm: tau = stiffness (q_ref - q) + damping (dq_ref - dq).
+# q_ref starts at the measured position, goes to the other arm at align_speed and then tracks it at
+# up to max_speed. Without the other arm it stays. stiffness and damping are live.
+/**/joint_follow_controller:
+  ros__parameters:
+    joints:
+      - lbr_A1
+      - lbr_A2
+      - lbr_A3
+      - lbr_A4
+      - lbr_A5
+      - lbr_A6
+      - lbr_A7
+    source_topic: /leader/joint_states
+    source_timeout_s: 0.05
+    stiffness: [600.0, 600.0, 400.0, 400.0, 150.0, 100.0, 60.0]
+    damping: [60.0, 60.0, 40.0, 40.0, 15.0, 10.0, 6.0]
+    max_torque: [40.0, 40.0, 40.0, 40.0, 15.0, 10.0, 8.0]
+    # Below the joint velocity limits of lbr_fri_ros2's command guard.
+    max_speed: [1.2, 1.2, 1.4, 1.0, 1.8, 1.9, 1.9]
+    align_speed: 0.17
+    aligned_rad: 0.02
+    # Nm per control cycle.
+    max_delta_tau: 2.0
 
 # A joint PD on the effort interfaces: tau = p (q_desired - q) + d (dq_desired - dq). On
 # activation it holds the measured position; a FollowJointTrajectory goal moves it.

@@ -75,6 +75,7 @@ patches=(
     "${PWD}/patches/crisp_controllers-activate-zeroes-torque.patch"
     "${PWD}/patches/crisp_controllers-target-twist.patch"
     "${PWD}/patches/crisp_controllers-external-torque-assist.patch"
+    "${PWD}/patches/crisp_controllers-joint-feedback.patch"
 )
 # Each patch applies on the one before it, so the last one that reverses cleanly has all before it on.
 on=${#patches[@]}

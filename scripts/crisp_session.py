@@ -34,7 +34,6 @@ from kuka_crisp import (
     HOME_SPEED_DEG_S,
     HOME_TOLERANCE_DEG,
     JOINTS,
-    NS,
     REST,
     controller_states,
     free_drive,
@@ -56,10 +55,18 @@ def one_message(node: Node, message_type, topic: str):
     deadline = time.monotonic() + 10.0
     while not heard and time.monotonic() < deadline:
         rclpy.spin_once(node, timeout_sec=0.1)
+    name = subscription.topic_name
     node.destroy_subscription(subscription)
     if not heard:
-        raise RuntimeError(f"no message on {topic} within 10 s: is the stack up?")
+        raise RuntimeError(f"no message on {name} within 10 s: is the stack up?")
     return heard[0]
+
+
+def joint_positions(node: Node) -> np.ndarray:
+    """The measured joints, degrees."""
+    message = one_message(node, JointState, "joint_states")
+    position = dict(zip(message.name, message.position))
+    return np.rad2deg([position[joint] for joint in JOINTS])
 
 
 def show_active(node: Node) -> None:
@@ -78,13 +85,11 @@ def run(node: Node, args: argparse.Namespace, home_degrees: list[float]) -> int:
     state = full_state(node, states)
     print(f"\ncell: {state}")
 
-    joints = one_message(node, JointState, f"{NS}/joint_states")
-    position = dict(zip(joints.name, joints.position))
-    degrees = np.rad2deg([position[joint] for joint in JOINTS])
+    degrees = joint_positions(node)
     print("\njoint positions [deg]:", np.array2string(degrees, precision=1))
     print("home target     [deg]:", np.array2string(np.asarray(home_degrees), precision=1))
     print("delta from home [deg]:", np.array2string(degrees - home_degrees, precision=1))
-    pose = one_message(node, PoseStamped, f"{NS}/current_pose").pose
+    pose = one_message(node, PoseStamped, "current_pose").pose
     xyz = np.array([pose.position.x, pose.position.y, pose.position.z])
     print("\nEE position [m]:", np.array2string(xyz, precision=3))
 
@@ -155,7 +160,7 @@ def main() -> int:
     # script starts with SIGINT ignored.
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     signal.signal(signal.SIGINT, signal.default_int_handler)
-    node = rclpy.create_node("crisp_session")
+    node = rclpy.create_node("crisp_session", namespace="/lbr")
     try:
         return run(node, args, home_degrees)
     except (RuntimeError, ValueError) as why:

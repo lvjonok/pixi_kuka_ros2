@@ -1,7 +1,13 @@
 # ruff: noqa: I001
 
+import os
+import tempfile
+from pathlib import Path
+
+import yaml
+from ament_index_python.packages import get_package_share_path
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, OpaqueFunction, SetEnvironmentVariable
 from launch.substitutions import (
     Command,
     FindExecutable,
@@ -13,17 +19,29 @@ from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 
-def _nodes(context) -> list:
-    namespace = LaunchConfiguration("namespace")
+FRI_PORTS = {"lbr": 30200, "leader": 30200, "follower": 30201}
 
-    system_config = PathJoinSubstitution(
-        [FindPackageShare("pixi_kuka_ros2"), "config", "lbr_system_config.yaml"]
-    )
+
+def _system_config(fri_port: int) -> str:
+    """config/lbr_system_config.yaml with this arm's port, as a file for xacro."""
+    share = get_package_share_path("pixi_kuka_ros2")
+    config = yaml.safe_load((share / "config" / "lbr_system_config.yaml").read_text())
+    path = Path(tempfile.gettempdir()) / f"lbr_system_config_{fri_port}.yaml"
+    path.write_text(yaml.safe_dump(config | {"port_id": fri_port}))
+    return str(path)
+
+
+def _nodes(context) -> list:
+    namespace = LaunchConfiguration("namespace").perform(context)
+
     controllers = PathJoinSubstitution(
         [FindPackageShare("pixi_kuka_ros2"), "config", "controllers.yaml"]
     )
     controllers_umi = PathJoinSubstitution(
         [FindPackageShare("pixi_kuka_ros2"), "config", "controllers_umi.yaml"]
+    )
+    pair_leader = PathJoinSubstitution(
+        [FindPackageShare("pixi_kuka_ros2"), "config", "pair_leader.yaml"]
     )
     hardware_overrides = PathJoinSubstitution(
         [FindPackageShare("pixi_kuka_ros2"), "config", "hardware_overrides.yaml"]
@@ -64,7 +82,7 @@ def _nodes(context) -> list:
                     " mode:=hardware",
                     tool_args,
                     " system_config_path:=",
-                    system_config,
+                    _system_config(FRI_PORTS[namespace]),
                 ]
             ),
             value_type=str,
@@ -88,6 +106,7 @@ def _nodes(context) -> list:
             {"use_sim_time": False},
             controllers,
             *([controllers_umi] if tool == "umi" else []),
+            *([pair_leader] if namespace == "leader" else []),
             hardware_overrides,
         ],
         remappings=[("~/robot_description", "robot_description")],
@@ -133,6 +152,7 @@ def _nodes(context) -> list:
             "600",
             "--inactive",
             "cartesian_impedance_controller",
+            *(["joint_follow_controller"] if namespace == "follower" else []),
         ],
     )
 
@@ -146,6 +166,9 @@ def _nodes(context) -> list:
     )
 
     return [
+        # The spawners of one ROS_HOME take turns on a file lock, and one that waits for its cabinet
+        # keeps it.
+        SetEnvironmentVariable("ROS_HOME", f"{os.environ['ROS_HOME']}/{namespace}"),
         robot_state_publisher,
         controller_manager,
         active_controllers,
@@ -157,7 +180,12 @@ def _nodes(context) -> list:
 def generate_launch_description() -> LaunchDescription:
     return LaunchDescription(
         [
-            DeclareLaunchArgument("namespace", default_value="lbr"),
+            DeclareLaunchArgument(
+                "namespace",
+                default_value="lbr",
+                choices=list(FRI_PORTS),
+                description="lbr: the arm alone. leader, follower: one arm of a pair.",
+            ),
             DeclareLaunchArgument(
                 "tool",
                 default_value="none",

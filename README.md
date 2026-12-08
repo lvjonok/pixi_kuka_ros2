@@ -2,8 +2,8 @@
 
 The ROS 2 driver stack of a KUKA LBR iiwa 14 R820, in one pixi environment (Jazzy from RoboStack): the arm
 over KUKA's Fast Robot Interface with [`lbr_fri_ros2_stack`](https://github.com/lbr-stack/lbr_fri_ros2_stack),
-torque control with [`crisp_controllers`](https://github.com/learnsyslab/crisp_controllers), and one
-controller of its own that joins them.
+torque control with [`crisp_controllers`](https://github.com/learnsyslab/crisp_controllers), and two
+controllers of its own: one joins them, one follows another arm.
 
 The cabinet runs one Sunrise application, [`FRITorqueOnly`](sunrise/src/lbr_fri_ros2/FRITorqueOnly.java):
 FRI in `TORQUE` client command mode with Sunrise's joint stiffness and damping at 0 on every joint. Sunrise
@@ -49,13 +49,14 @@ All run as `pixi run -e jazzy <task>`. Arbitrary commands work too, for example
 | --- | --- | --- |
 | `setup` | Import sources and build. Idempotent. | no |
 | `sources` / `build` | The two halves of `setup`. | no |
-| `test-controllers` | Rebuild this package with tests on and run its gtests (the passthrough's law). Run `build` first. | no |
+| `test-controllers` | Rebuild this package with tests on and run its gtests (the laws of its two controllers). Run `build` first. | no |
 | `test-scripts` | pytest of `scripts/kuka_crisp.py`'s switch, free drive's parameters and homing goal, no ROS graph. | no |
 | `mock` | Mock hardware bringup, no cabinet required. | no |
 | `mock-loopback` | As `mock`, DDS pinned to loopback for single-host use. | no |
 | `mock-umi` | Mock bringup with the UMI, on loopback. | no |
 | `hardware` | Real FRI bringup. Requires `FRITorqueOnly` on the smartPAD. | it opens the FRI session and holds the arm at REST |
 | `hardware-umi` | As `hardware`, with the UMI in the description and the Cartesian endpoint at `lbr_umi_camera`. | as `hardware` |
+| `hardware-leader` / `hardware-follower` | As `hardware`, for one arm of a pair ([`docs/pair.md`](docs/pair.md)). | as `hardware` |
 | `controllers` / `interfaces` | List controllers / hardware interfaces. | no |
 | `session` | `scripts/crisp_session.py` with DDS on loopback: controller states, joints, end-effector pose. | no |
 
@@ -174,6 +175,7 @@ At REST nothing publishes `/lbr/target_pose`, and the passthrough writes the mea
 | [`sunrise_setup.md`](docs/sunrise_setup.md) | Installing `FRITorqueOnly`, the tool load, network requirements, X66 reachability debugging |
 | [`commissioning_protocol.md`](docs/commissioning_protocol.md) | Position referencing, operating modes and safety configuration, the list before FRI starts, recorded failure modes |
 | [`controllers.md`](docs/controllers.md) | The controllers, REST and ARMED, switching, homing, the CRISP Python client |
+| [`pair.md`](docs/pair.md) | Bilateral teleoperation of two arms |
 | [`position_source.md`](docs/position_source.md) | What the passthrough writes into the FRI position field: its parameters, law and state |
 | [`remote_access.md`](docs/remote_access.md) | Running the bringup over SSH |
 

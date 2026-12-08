@@ -1,0 +1,7 @@
+# Overlay on controllers.yaml for the leader of a pair: the hand feels the follower's external torque.
+/**/cartesian_impedance_controller:
+  ros__parameters:
+    feedback:
+      topic: /follower/kuka_external_torque
+      # Nm felt per Nm on the follower, 0 to 1, live: ros2 param set /leader/cartesian_impedance_controller feedback.gain 0.3
+      gain: 0.5

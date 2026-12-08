@@ -50,6 +50,9 @@ test-scripts = "python -m pytest test"
 mock = "ros2 launch pixi_kuka_ros2 crisp_mock.launch.py"
 mock-loopback = "env CYCLONEDDS_URI=file://$PWD/config/cyclonedds_loopback.xml ros2 launch pixi_kuka_ros2 crisp_mock.launch.py"
 hardware = "ros2 launch pixi_kuka_ros2 crisp_hardware.launch.py"
+# The two arms of a pair, see docs/pair.md.
+hardware-leader = "ros2 launch pixi_kuka_ros2 crisp_hardware.launch.py namespace:=leader"
+hardware-follower = "ros2 launch pixi_kuka_ros2 crisp_hardware.launch.py namespace:=follower"
 # The UMI fitted and the Cartesian endpoint at its camera. Nothing that speaks lbr_link_ee may
 # run against it: see config/controllers_umi.yaml.
 hardware-umi = "ros2 launch pixi_kuka_ros2 crisp_hardware.launch.py tool:=umi"
