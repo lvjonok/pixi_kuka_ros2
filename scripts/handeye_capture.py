@@ -1,13 +1,13 @@
-"""Views of a ChArUco board from the glove camera on the flange, moved by hand. Moves nothing.
+"""Views of a checkerboard from the glove camera on the flange, moved by hand. Moves nothing.
 
     pixi run -e jazzy python scripts/crisp_session.py --free-drive
     pixi run -e jazzy python scripts/handeye_capture.py --out ~/yubi_calib/handeye_glove_$(date +%F)
 
 The cell is in free drive, the board fixed on the table. Per view: guide the arm until the camera
-sees the board, let go, press Enter. Once the joints are still, the sharpest of three fresh frames
-of /yubi_glove/image/compressed is saved as NNN.png, with the joints in NNN.json. `q` ends. The
-directory is the input of deploy's robot/scripts/handeye.py solve: manifest.json, robot.urdf from
-/lbr/robot_description, NNN.png and NNN.json. Its result in lbr_link_ee is the `flange` block.
+sees the whole board, let go, press Enter. Once the joints are still, the sharpest of three fresh
+frames of /yubi_glove/image/compressed is saved as NNN.png, with the joints in NNN.json. `q` ends.
+The directory, with manifest.json and robot.urdf from /lbr/robot_description, is the input of
+handeye_solve.py.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import rclpy
+from handeye_solve import find_corners
 from kuka_crisp import FREE_DRIVE, JOINTS, NS, controller_states, full_state
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
@@ -112,21 +113,7 @@ def sharpness(image: np.ndarray) -> float:
     return float(cv2.Laplacian(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), cv2.CV_64F).var())
 
 
-def charuco_detector(board: dict) -> cv2.aruco.CharucoDetector:
-    dictionary = cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, board["dictionary"]))
-    charuco = cv2.aruco.CharucoBoard(
-        (board["cols"], board["rows"]), board["square_m"], board["marker_m"], dictionary
-    )
-    charuco.setLegacyPattern(board["legacy"])
-    return cv2.aruco.CharucoDetector(charuco)
-
-
-def corners(detector: cv2.aruco.CharucoDetector, image: np.ndarray) -> int:
-    _, ids, _, _ = detector.detectBoard(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY))
-    return 0 if ids is None else len(ids)
-
-
-def capture(feeds: Feeds, detector, out: Path, name: str) -> bool:
+def capture(feeds: Feeds, board: dict, out: Path, name: str) -> bool:
     q = feeds.still_joints()
     if q is None:
         print(f"  not still for {STILL_S:g} s within {STILL_TIMEOUT_S:g} s: not saved")
@@ -134,18 +121,19 @@ def capture(feeds: Feeds, detector, out: Path, name: str) -> bool:
     frames = feeds.frames_after(time.monotonic())
     drift_deg = float(np.degrees(np.max(np.abs(feeds.latest_q() - q))))
     best = max(frames, key=sharpness)
-    found = corners(detector, best)
+    gray = cv2.cvtColor(best, cv2.COLOR_BGR2GRAY)
+    if find_corners(gray, board["cols"], board["rows"]) is None:
+        print("  the whole board is not seen: not saved")
+        return False
     cv2.imwrite(str(out / f"{name}.png"), best)
     meta = {
         "q": q.tolist(),
         "q_drift_deg": drift_deg,
-        "corners": found,
         "sharpness": sharpness(best),
         "time": time.time(),
     }
     (out / f"{name}.json").write_text(json.dumps(meta, indent=1))
-    skipped = " (under 8: the solve skips it)" if found < 8 else ""
-    print(f"  {name}: {found} corners{skipped}, joints moved {drift_deg:.3f} deg over the frames")
+    print(f"  {name}: saved, joints moved {drift_deg:.3f} deg over the frames")
     return True
 
 
@@ -154,21 +142,11 @@ def main() -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--board-cols", type=int, default=5)
-    parser.add_argument("--board-rows", type=int, default=7)
+    parser.add_argument("--board-cols", type=int, default=12, help="squares, not inner corners")
+    parser.add_argument("--board-rows", type=int, default=9)
     parser.add_argument("--board-square", type=float, default=0.030, help="m")
-    parser.add_argument("--board-marker", type=float, default=0.0225, help="m")
-    parser.add_argument("--board-dict", default="DICT_4X4_50")
     args = parser.parse_args()
-    board = {
-        "cols": args.board_cols,
-        "rows": args.board_rows,
-        "square_m": args.board_square,
-        "marker_m": args.board_marker,
-        "dictionary": args.board_dict,
-        "legacy": False,
-    }
-    detector = charuco_detector(board)
+    board = {"cols": args.board_cols, "rows": args.board_rows, "square_m": args.board_square}
     out = args.out.expanduser()
 
     rclpy.init()
@@ -201,7 +179,7 @@ def main() -> int:
         if count:
             print(f"{count} views already in {out}: the board must not have moved since")
         while input(f"view {count:03d}: guide the arm, let go, Enter (q ends): ").strip() != "q":
-            if capture(feeds, detector, out, f"{count:03d}"):
+            if capture(feeds, board, out, f"{count:03d}"):
                 count += 1
     except KeyboardInterrupt:
         print()
@@ -212,10 +190,8 @@ def main() -> int:
         rclpy.try_shutdown()
         node.destroy_node()
 
-    print(f"{count} views in {out}. Solve on any machine with deploy checked out:")
-    print(f"  uv run <deploy>/robot/scripts/handeye.py solve {out} --out FILE")
-    print("It also writes result.yaml there. The camera in lbr_link_ee is its `flange` block; this")
-    print("URDF has no lbr_yubi_root, so the top-level pose and vs_cad are not of this camera.")
+    print(f"{count} views in {out}. Solve:")
+    print(f"  pixi run -e jazzy python scripts/handeye_solve.py {out}")
     return 0
 
 
