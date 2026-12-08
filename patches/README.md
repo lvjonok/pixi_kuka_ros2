@@ -15,8 +15,8 @@ only while a joint is over its limit.
 
 # Patches to crisp_controllers
 
-`crisp_controllers` is cloned at `0279dc8` and these five diffs go on it in the order below. Each
-one applies on the one before it. All five change `CartesianController`; the second and the
+`crisp_controllers` is cloned at `0279dc8` and these six diffs go on it in the order below. Each
+one applies on the one before it. All six change `CartesianController`; the second and the
 fourth change `CartesianAdmittanceController` as well.
 
 ## 1. crisp_controllers-introspection.patch
@@ -79,3 +79,15 @@ A twist older than `target_twist_timeout` (0.05 s by the controller's clock at r
 as zero, a non-finite one is ignored, and `on_activate` clears it, so with no publisher the law
 is upstream's. The introspection channels `target_twist_*` hold the twist the law used, in the
 Jacobian's axes.
+
+## 6. crisp_controllers-external-torque-assist.patch
+
+A torque in the direction of the external torque, `assist.gain` times what of it exceeds
+`assist.deadband` per joint, at most `assist.max_torque`: to a hand that pushes the arm, less
+inertia. The external torque is the joints' state interface named `assist.state_interface`; empty,
+the default, claims none and adds nothing. A non-finite reading counts as 0.
+
+`assist.filter` weights the previous value, 0.97 at 500 Hz being 66 ms, and `assist.gain` is at most
+0.5. In a simulation of one direction (8 kg, a hand, 15 ms of delay) the arm pressed on a stiff table
+bounced with a faster filter or with 0.8, and stayed still up to 0.5 with this one. The introspection
+channels `tau_assist_*` hold the torque. `assist.gain` and `assist.filter` are live.

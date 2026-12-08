@@ -74,11 +74,16 @@ patches=(
     "${PWD}/patches/crisp_controllers-rotational-stiffness-ceiling.patch"
     "${PWD}/patches/crisp_controllers-activate-zeroes-torque.patch"
     "${PWD}/patches/crisp_controllers-target-twist.patch"
+    "${PWD}/patches/crisp_controllers-external-torque-assist.patch"
 )
-# Each patch applies on the one before it, so the last one reversing cleanly means all are on.
-if ! git -C "${crisp_dir}" apply --reverse --check "${patches[-1]}" 2>/dev/null; then
-    cat "${patches[@]}" | git -C "${crisp_dir}" apply
-    echo "Applied ${#patches[@]} patches to ${crisp_dir}."
+# Each patch applies on the one before it, so the last one that reverses cleanly has all before it on.
+on=${#patches[@]}
+while (( on > 0 )) && ! git -C "${crisp_dir}" apply --reverse --check "${patches[on - 1]}" 2>/dev/null; do
+    on=$((on - 1))
+done
+if (( on < ${#patches[@]} )); then
+    cat "${patches[@]:on}" | git -C "${crisp_dir}" apply
+    echo "Applied $(( ${#patches[@]} - on )) patches to ${crisp_dir}."
 fi
 
 # crisp_py is the Python client used to drive the arm from scripts. It is also

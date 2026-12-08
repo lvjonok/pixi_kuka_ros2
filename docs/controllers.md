@@ -110,6 +110,15 @@ here, so the damping is set explicitly. `variable_max_stiffness` is 0: a stiffne
 `/lbr/target_stiffness` is clamped to 0. The status line reads `ARMED, free drive` while the armed
 controller's `task.k_pos_x` is 0.
 
+`assist.gain`, 0 to 0.5, makes the arm lighter to the hand: a torque along KUKA's external torque beyond
+1 Nm on A1 to A4 and 0.3 Nm on A5 to A7, at most 8 and 3 Nm. It is live, 0 by default, and also follows
+a load error and a contact at the fingertips. On the hardware only
+([`patches/README.md`](../patches/README.md)), not tried on the arm.
+
+```bash
+pixi run -e jazzy ros2 param set /lbr/cartesian_impedance_controller assist.gain 0.2
+```
+
 Every switch to REST through `safe_switch` then sets, for exactly the keys `free_drive.yaml` names, the
 values of `config/controllers.yaml` back on `cartesian_impedance_controller`, also when the cell is at
 REST already. The next ARMED, also one that a policy run switches to by itself, starts with them. A

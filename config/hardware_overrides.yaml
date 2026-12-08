@@ -5,3 +5,9 @@
 /**/controller_manager:
   ros__parameters:
     enforce_command_limits: false
+
+# The mock has no external torque.
+/**/cartesian_impedance_controller:
+  ros__parameters:
+    assist:
+      state_interface: external_torque

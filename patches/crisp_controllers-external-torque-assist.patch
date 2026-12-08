@@ -1,0 +1,128 @@
+diff --git a/include/crisp_controllers/cartesian_controller.hpp b/include/crisp_controllers/cartesian_controller.hpp
+index aea2a27..8c0ea55 100644
+--- a/include/crisp_controllers/cartesian_controller.hpp
++++ b/include/crisp_controllers/cartesian_controller.hpp
+@@ -278,6 +278,8 @@ private:
+   /** @brief Nullspace projected secondary task torque */
+   Eigen::VectorXd tau_nullspace;
+   /** @brief Friction compensation torque */
++  Eigen::VectorXd external_torque_;
++  Eigen::VectorXd tau_assist;
+   Eigen::VectorXd tau_friction;
+   /** @brief Coriolis compensation torque */
+   Eigen::VectorXd tau_coriolis;
+diff --git a/src/cartesian_controller.cpp b/src/cartesian_controller.cpp
+index 7ee9bc3..88f3073 100644
+--- a/src/cartesian_controller.cpp
++++ b/src/cartesian_controller.cpp
+@@ -60,6 +60,11 @@ CartesianController::state_interface_configuration() const {
+   for (const auto & joint_name : params_.joints) {
+     config.names.push_back(joint_name + "/velocity");
+   }
++  if (!params_.assist.state_interface.empty()) {
++    for (const auto & joint_name : params_.joints) {
++      config.names.push_back(joint_name + "/" + params_.assist.state_interface);
++    }
++  }
+   return config;
+ }
+ 
+@@ -219,8 +224,24 @@ CartesianController::update(const rclcpp::Time & time, const rclcpp::Duration &
+ 
+   tau_wrench << J.transpose() * target_wrench_;
+ 
++  if (!params_.assist.state_interface.empty()) {
++    for (size_t i = 0; i < params_.joints.size(); ++i) {
++#if ROS2_VERSION_ABOVE_HUMBLE
++      double measured = state_interfaces_[2 * params_.joints.size() + i].get_optional().value_or(0.0);
++#else
++      double measured = state_interfaces_[2 * params_.joints.size() + i].get_value();
++#endif
++      measured = std::isfinite(measured) ? measured : 0.0;
++      external_torque_[i] =
++        params_.assist.filter * external_torque_[i] + (1.0 - params_.assist.filter) * measured;
++      const double push = std::max(std::abs(external_torque_[i]) - params_.assist.deadband[i], 0.0);
++      tau_assist[i] = std::copysign(
++        std::min(params_.assist.gain * push, params_.assist.max_torque[i]), external_torque_[i]);
++    }
++  }
++
+   tau_d << tau_task + tau_nullspace + tau_friction + tau_coriolis + tau_gravity + tau_joint_limits +
+-      tau_wrench;
++      tau_wrench + tau_assist;
+ 
+   if (params_.limit_torques) {
+     tau_d = saturateTorqueRate(tau_d, tau_previous, params_.max_delta_tau);
+@@ -508,6 +529,16 @@ CartesianController::on_configure(const rclcpp_lifecycle::State & /*previous_sta
+   tau_joint_limits = Eigen::VectorXd::Zero(model_.nv);
+   tau_secondary = Eigen::VectorXd::Zero(model_.nv);
+   tau_nullspace = Eigen::VectorXd::Zero(model_.nv);
++  if (
++    !params_.assist.state_interface.empty() &&
++    (params_.assist.deadband.size() != params_.joints.size() ||
++     params_.assist.max_torque.size() != params_.joints.size())) {
++    RCLCPP_ERROR(
++      get_node()->get_logger(), "assist.deadband and assist.max_torque need a value per joint.");
++    return CallbackReturn::ERROR;
++  }
++  external_torque_ = Eigen::VectorXd::Zero(model_.nv);
++  tau_assist = Eigen::VectorXd::Zero(model_.nv);
+   tau_friction = Eigen::VectorXd::Zero(model_.nv);
+   tau_coriolis = Eigen::VectorXd::Zero(model_.nv);
+   tau_gravity = Eigen::VectorXd::Zero(model_.nv);
+@@ -581,6 +612,7 @@ CartesianController::on_configure(const rclcpp_lifecycle::State & /*previous_sta
+         "tau_joint_limits_" + std::to_string(i), &tau_joint_limits_introspect_[i]);
+       REGISTER_ROS2_CONTROL_INTROSPECTION("tau_wrench_" + std::to_string(i), &tau_wrench[i]);
+       REGISTER_ROS2_CONTROL_INTROSPECTION("tau_friction_" + std::to_string(i), &tau_friction[i]);
++      REGISTER_ROS2_CONTROL_INTROSPECTION("tau_assist_" + std::to_string(i), &tau_assist[i]);
+       REGISTER_ROS2_CONTROL_INTROSPECTION("tau_coriolis_" + std::to_string(i), &tau_coriolis[i]);
+       REGISTER_ROS2_CONTROL_INTROSPECTION("tau_gravity_" + std::to_string(i), &tau_gravity[i]);
+     }
+@@ -729,6 +761,7 @@ CartesianController::on_activate(const rclcpp_lifecycle::State & /*previous_stat
+   new_target_wrench_ = false;
+   target_wrench_.setZero();
+   target_twist_buffer_.writeFromNonRT(TargetTwist{});
++  external_torque_.setZero();
+   // The output filter and the torque-rate limit both start from tau_previous, which only
+   // on_configure zeroed: an activation began from the torque the LAST session ended on and
+   // replayed it for tens of ms (filter.output_torque weights the previous value 0.8 per cycle).
+diff --git a/src/cartesian_controller.yaml b/src/cartesian_controller.yaml
+index a9eff78..ad33217 100644
+--- a/src/cartesian_controller.yaml
++++ b/src/cartesian_controller.yaml
+@@ -338,6 +338,35 @@ cartesian_controller:
+       default_value: [ 0.039533, 0.025882, -0.04607, 0.036194, 0.026226, -0.021047, 0.0035526]
+       description: "Friction parameters part 3"
+ 
++  assist:
++    state_interface:
++      type: string
++      default_value: ""
++      read_only: true
++      description: "The joints' state interface that holds the external torque. Empty: no assist."
++    gain:
++      type: double
++      default_value: 0.0
++      description: "Joint torque added per Nm of filtered external torque beyond the deadband, in its direction."
++      validation:
++        bounds<>: [0.0, 0.5]
++    filter:
++      type: double
++      default_value: 0.97
++      description: "Weight on the previous external torque per control loop."
++      validation:
++        bounds<>: [0.0, 0.999]
++    deadband:
++      type: double_array
++      default_value: [1.0, 1.0, 1.0, 1.0, 0.3, 0.3, 0.3]
++      read_only: true
++      description: "External torque per joint that gets no assist, Nm."
++    max_torque:
++      type: double_array
++      default_value: [8.0, 8.0, 8.0, 8.0, 3.0, 3.0, 3.0]
++      read_only: true
++      description: "The most assist torque per joint, Nm."
++
+   variable_max_stiffness:
+     translational:
+       type: double

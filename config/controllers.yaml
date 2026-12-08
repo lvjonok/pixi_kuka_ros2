@@ -179,6 +179,11 @@
       translational: 1300.0
       rotational: 100.0
 
+    # Free drive's force assist: gain x KUKA's external torque beyond 1 Nm (A1-A4) or 0.3 Nm (A5-A7),
+    # at most 8 and 3 Nm.
+    assist:
+      gain: 0.0
+
     max_delta_tau: 2.0
     limit_error: true
     limit_torques: true
