@@ -17,10 +17,13 @@ find_package(pluginlib REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(rclcpp_lifecycle REQUIRED)
 find_package(realtime_tools REQUIRED)
+find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 
 add_library(pixi_kuka_fri_controllers SHARED
   src/fri_command_controllers.cpp
+  src/joint_follow_controller.cpp
+  src/joint_follower.cpp
   src/position_source.cpp
 )
 target_include_directories(pixi_kuka_fri_controllers PUBLIC
@@ -40,6 +43,7 @@ ament_target_dependencies(pixi_kuka_fri_controllers
   pluginlib
   rclcpp
   rclcpp_lifecycle
+  sensor_msgs
   std_msgs
 )
 
@@ -91,6 +95,13 @@ if(BUILD_TESTING)
   # Eigen's no-malloc check is an assert; keep it (and Eigen's size checks) in a Release build.
   target_compile_options(test_position_source PRIVATE -UNDEBUG)
   target_link_libraries(test_position_source pinocchio::pinocchio)
+
+  ament_add_gtest(test_joint_follower
+    test/test_joint_follower.cpp
+    src/joint_follower.cpp)
+  target_include_directories(test_joint_follower PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  target_link_libraries(test_joint_follower Eigen3::Eigen)
 endif()
 
 ament_package()

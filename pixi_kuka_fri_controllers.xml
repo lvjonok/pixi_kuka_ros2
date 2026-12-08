@@ -8,4 +8,12 @@
       Writes the FRI position command under a torque overlay: the IK of the Cartesian target, held near the measured position.
     </description>
   </class>
+  <class
+    name="pixi_kuka_ros2/JointFollowController"
+    type="pixi_kuka_ros2::JointFollowController"
+    base_class_type="controller_interface::ControllerInterface">
+    <description>
+      Follows the joints of another arm with joint impedance.
+    </description>
+  </class>
 </library>

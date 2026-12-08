@@ -29,7 +29,7 @@ def test_the_state_asked_for_needs_no_switch():
 def test_with_neither_torque_controller_active_the_one_asked_for_comes_in():
     neither = REST | {kc.REST: "inactive"}
     assert kc.switch_request(neither, kc.REST) == ([kc.REST], [])
-    assert kc.cell_state(neither).startswith("neither")
+    assert kc.cell_state(neither).startswith("not held")
 
 
 def test_without_the_passthrough_nothing_is_switched():
@@ -37,7 +37,7 @@ def test_without_the_passthrough_nothing_is_switched():
         kc.switch_request(REST | {kc.PASSTHROUGH: "inactive"}, kc.ARMED)
 
 
-def test_only_the_two_torque_controllers_can_be_switched_to():
+def test_only_the_torque_controllers_can_be_switched_to():
     with pytest.raises(ValueError):
         kc.switch_request(REST, "pose_broadcaster")
 

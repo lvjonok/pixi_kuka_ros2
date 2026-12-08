@@ -15,8 +15,8 @@ only while a joint is over its limit.
 
 # Patches to crisp_controllers
 
-`crisp_controllers` is cloned at `0279dc8` and these six diffs go on it in the order below. Each
-one applies on the one before it. All six change `CartesianController`; the second and the
+`crisp_controllers` is cloned at `0279dc8` and these seven diffs go on it in the order below. Each
+one applies on the one before it. All seven change `CartesianController`; the second and the
 fourth change `CartesianAdmittanceController` as well.
 
 ## 1. crisp_controllers-introspection.patch
@@ -91,3 +91,18 @@ the default, claims none and adds nothing. A non-finite reading counts as 0.
 0.5. In a simulation of one direction (8 kg, a hand, 15 ms of delay) the arm pressed on a stiff table
 bounced with a faster filter or with 0.8, and stayed still up to 0.5 with this one. The introspection
 channels `tau_assist_*` hold the torque. `assist.gain` and `assist.filter` are live.
+
+## 7. crisp_controllers-joint-feedback.patch
+
+Force feedback for a leader guided by hand: a torque in the direction of the follower's external
+torque, `feedback.gain` times what of it exceeds `feedback.deadband` per joint, at most
+`feedback.max_torque`. KUKA's external torque is what the environment does to the arm, so the hand is
+pushed as the follower is. `feedback.topic` is a `sensor_msgs/JointState` with that torque in `effort`,
+the joints matched by name when it names them; empty, the default, subscribes to none and adds nothing.
+A message without a finite value for every joint is ignored.
+
+After activation the first `feedback.tare` seconds of data add nothing and their mean is taken as zero;
+the torque then rises over `feedback.ramp` seconds. Data older than `feedback.timeout` by the
+controller's clock at receipt counts as zero, and when it comes back the torque rises again with the
+same zero. `feedback.filter` weights the previous value, per cycle. The introspection channels
+`tau_feedback_*` hold the torque. `feedback.gain`, 0 to 1, and `feedback.filter` are live.
