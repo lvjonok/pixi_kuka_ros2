@@ -140,24 +140,16 @@ same switch: with the joint stiffness at 0, nothing holds the arm without one.
 Releasing the enabling switch ends the FRI session and every controller on it. The stack is then started
 again from step 6.
 
-**9. Move the arm by hand,** for kinesthetic recording or a hand-eye capture. First, with the glove
+**9. Move the arm by hand,** for kinesthetic recording. First, with the glove
 mounted, determine its load on the `FTSensor` tool in Sunrise: in free drive nothing else holds the arm,
 and a load error is a drift ([`docs/sunrise_setup.md`](docs/sunrise_setup.md#the-tool-load)). In T1,
 enabling switch held, workspace clear, from REST:
 
 ```bash
 pixi run -e jazzy python scripts/crisp_session.py --free-drive                            # free drive
-pixi run -e jazzy python scripts/handeye_capture.py --out DIR                             # board views
-pixi run -e jazzy python scripts/handeye_solve.py DIR                                     # the camera's pose
 pixi run -e jazzy python scripts/crisp_session.py --switch joint_trajectory_controller   # REST
 ```
 
-`scripts/handeye_capture.py` refuses unless the cell is in free drive and moves nothing. Per view the
-operator moves the arm and presses Enter; once the joints are still it saves the sharpest of three
-frames of `/yubi_glove/image/compressed` with the joints, if the whole checkerboard is in it (12x9 squares
-of 30 mm; `--board-*` for another). `scripts/handeye_solve.py` needs no ROS and writes `DIR/result.yaml`:
-the camera in `lbr_link_ee` and its fisheye lens. It also says how much zero offsets of A2 to A6 would
-reduce the error on views left out of the fit; `flange` is without them.
 → [`docs/controllers.md`](docs/controllers.md#free-drive)
 
 ## How it fits together
