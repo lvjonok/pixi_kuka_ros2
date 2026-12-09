@@ -69,7 +69,7 @@ scripts/crisp_session.py`, on the shell's domain and network; its options:
 | `--switch cartesian_impedance_controller` | REST to ARMED, one strict switch. | no, but crisp's Cartesian impedance takes the arm |
 | `--free-drive` | From REST: `config/free_drive.yaml` on `cartesian_impedance_controller`, then the switch to ARMED. | no, but nothing holds the arm then: a hand moves it |
 | `--switch joint_trajectory_controller` | ARMED to REST, one strict switch, then `controllers.yaml`'s values for the keys of `free_drive.yaml`. | no, but the trajectory controller takes the arm where it stands |
-| `--home [--home-file F] [--speed DEG_S]` | **MOVES THE ARM** to the home joints at REST. With `--free-drive`, free drive follows. | **yes** |
+| `--home [--home-file F] [--speed DEG_S] [--jitter DEG]` | **MOVES THE ARM** to the home joints at REST, each with a random offset of up to DEG, inside its limit. With `--free-drive`, free drive follows. | **yes** |
 
 ## Bringing up the real robot
 

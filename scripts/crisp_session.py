@@ -7,6 +7,7 @@
     python scripts/crisp_session.py --home                 # MOVES THE ARM to HOME_DEGREES
     python scripts/crisp_session.py --home --home-file F   # MOVES THE ARM to the joints in F
     python scripts/crisp_session.py --home --free-drive    # MOVES THE ARM to its home -> free drive
+    python scripts/crisp_session.py --home --jitter 5      # MOVES THE ARM to within 5 deg a joint of its home
 
 --free-drive sets config/free_drive.yaml on cartesian_impedance_controller and arms: no stiffness, a
 little damping, the arm moved by hand. Every switch to REST sets controllers.yaml's values back.
@@ -14,7 +15,8 @@ little damping, the arm moved by hand. Every switch to REST sets controllers.yam
 joint_trajectory_controller one point at the home, waits for its result, and prints the error left.
 The arm stays at REST on the home; with --free-drive, free drive follows. Ctrl-C stops the move, and
 the arm stays at REST there. F is a file of scripts/capture_home.py: joint_names and position in
-radians.
+radians. --jitter DEG adds to each joint of the home a random offset in [-DEG, DEG], clamped to the
+joint's limit.
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ from kuka_crisp import (
     HOME_DEGREES,
     HOME_SPEED_DEG_S,
     HOME_TOLERANCE_DEG,
+    JOINT_LIMITS_DEG,
     JOINTS,
     NS,
     REST,
@@ -127,6 +130,13 @@ def main() -> int:
         help="JSON with joint_names and position (rad): the --home target in place of HOME_DEGREES",
     )
     parser.add_argument(
+        "--jitter",
+        type=float,
+        default=0.0,
+        metavar="DEG",
+        help="a uniform random offset in [-DEG, DEG] on each joint of the home (default 0)",
+    )
+    parser.add_argument(
         "--switch",
         metavar="CONTROLLER",
         help="cartesian_impedance_controller (ARMED) or joint_trajectory_controller (REST)",
@@ -141,6 +151,8 @@ def main() -> int:
         parser.error("--switch is a step of its own.")
     if args.speed <= 0.0:
         parser.error("--speed must be above 0.")
+    if args.jitter and not args.home:
+        parser.error("--jitter goes with --home.")
 
     home_degrees = list(HOME_DEGREES)
     if args.home_file is not None:
@@ -150,6 +162,10 @@ def main() -> int:
             parser.error(f"{args.home_file} names {names}, not {', '.join(JOINTS)}")
         home_degrees = [float(np.degrees(value)) for value in captured["position"]]
         print(f"home from {args.home_file}: {np.round(home_degrees, 2).tolist()} deg")
+    if args.jitter:
+        offset = np.random.default_rng().uniform(-args.jitter, args.jitter, len(JOINTS))
+        limits = np.array(JOINT_LIMITS_DEG)
+        home_degrees = np.clip(np.add(home_degrees, offset), -limits, limits).tolist()
 
     # rclpy's own handler would end the context that cancels the move. A background job of a shell
     # script starts with SIGINT ignored.
