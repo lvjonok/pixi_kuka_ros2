@@ -111,8 +111,8 @@ here, so the damping is set explicitly. `variable_max_stiffness` is 0: a stiffne
 controller's `task.k_pos_x` is 0.
 
 `assist.gain`, 0 to 0.5, makes the arm lighter to the hand: a torque along KUKA's external torque beyond
-1 Nm on A1 to A4 and 0.3 Nm on A5 to A7, at most 8 and 3 Nm. It is live, 0 by
-default, and also follows a load error and a contact at the fingertips. On the hardware only
+1 Nm on A1 to A4 and 0.3 Nm on A5 to A7, at most 8 and 3 Nm. It is live, 0.25 in free drive and 0
+otherwise, and also follows a load error and a contact at the fingertips. On the hardware only
 ([`patches/README.md`](../patches/README.md)).
 
 ```bash
