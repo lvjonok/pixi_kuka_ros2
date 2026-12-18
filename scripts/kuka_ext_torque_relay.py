@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Republish KUKA's external-torque estimate from lbr_state as a plain JointState.
 
-Started by crisp_hardware.launch.py. lbr_fri_idl exists only in this workspace, so a recorder in
-another environment (lerobot_robot_crisp) reads kuka_external_torque instead: sensor_msgs/JointState,
-effort = LBRState.external_torque in Nm, names lbr_A1..A7.
+Started by crisp_hardware.launch.py. lbr_fri_idl exists only in this workspace, so a recorder in an
+environment without it, such as giggle-core's kinesthetic and pair episodes, reads kuka_external_torque:
+sensor_msgs/JointState, effort = LBRState.external_torque in Nm, names lbr_A1..A7.
 """
 
 import rclpy
